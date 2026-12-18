@@ -1,0 +1,4315 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>擬態讀心：外星潛伏沙盒 — MVP 原型</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Noto Sans TC & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  <!-- Font Awesome 6 -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <!-- Three.js 3D 引擎 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+  <style>
+    :root {
+      --bg-dark: #0b0f16;
+      --panel-bg: rgba(17, 24, 39, 0.88);
+      --teal-glow: #14b8a6;
+      --teal-bright: #5eead4;
+      --alert-red: #ef4444;
+      --amber-gold: #f59e0b;
+      --alien-purple: #a855f7;
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: 'Noto Sans TC', sans-serif;
+      background-color: var(--bg-dark);
+      color: #f8fafc;
+      overflow: hidden;
+      touch-action: manipulation;
+    }
+
+    .font-mono-tech {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* 遊戲畫布滿版自適應 */
+    #gameCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      background: #0b1019;
+    }
+
+    #gameCanvas:active {
+      cursor: grabbing;
+    }
+
+    /* 3D 空間投影至 2D 的角色名牌與讀心氣泡 */
+    .world-tag {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      will-change: transform, left, top;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+
+    .world-bubble {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      will-change: transform, left, top;
+      pointer-events: none;
+      max-width: 240px;
+      white-space: normal;
+      text-align: center;
+      line-height: 1.35;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+    }
+
+    .world-float {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      white-space: nowrap;
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
+      font-weight: 900;
+    }
+
+    /* 讀心視野時的微弱掃描線濾鏡 */
+    .mind-vision-overlay {
+      pointer-events: none;
+      background: repeating-linear-gradient(
+        0deg,
+        rgba(20, 184, 166, 0.04) 0px,
+        rgba(20, 184, 166, 0.04) 1px,
+        transparent 1px,
+        transparent 3px
+      );
+      box-shadow: inset 0 0 90px rgba(20, 184, 166, 0.32);
+      transition: opacity 0.25s ease;
+    }
+
+    /* 玻璃擬態卡片 */
+    .glass-panel {
+      background: var(--panel-bg);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+
+    /* 遊戲立體操作按鈕 */
+    .game-btn {
+      position: relative;
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      border-radius: 14px;
+      font-weight: 700;
+      transition: transform 0.12s ease, box-shadow 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 4px 0 rgba(0, 0, 0, 0.55), 0 6px 14px rgba(0, 0, 0, 0.35);
+      cursor: pointer;
+    }
+
+    .game-btn:hover:not(:disabled) {
+      transform: translateY(-2px);
+      filter: brightness(1.12);
+    }
+
+    .game-btn:active:not(:disabled) {
+      transform: translateY(2px);
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.35);
+    }
+
+    .game-btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+      filter: grayscale(0.5);
+    }
+
+    .btn-teal {
+      background: linear-gradient(180deg, #0f766e 0%, #115e59 100%);
+      border-color: rgba(94, 234, 212, 0.45);
+      color: #f0fdfa;
+    }
+
+    .btn-teal.active-glow {
+      background: linear-gradient(180deg, #14b8a6 0%, #0d9488 100%);
+      box-shadow: 0 0 18px rgba(45, 212, 191, 0.65), 0 4px 0 #0f766e;
+      border-color: #99f6e4;
+    }
+
+    .btn-amber {
+      background: linear-gradient(180deg, #d97706 0%, #b45309 100%);
+      border-color: rgba(253, 224, 71, 0.45);
+      color: #fffbeb;
+    }
+
+    .btn-purple {
+      background: linear-gradient(180deg, #7e22ce 0%, #581c87 100%);
+      border-color: rgba(216, 180, 254, 0.45);
+      color: #faf5ff;
+    }
+
+    .btn-slate {
+      background: linear-gradient(180deg, #334155 0%, #1e293b 100%);
+      border-color: rgba(148, 163, 184, 0.35);
+      color: #f1f5f9;
+    }
+
+    .btn-red {
+      background: linear-gradient(180deg, #dc2626 0%, #991b1b 100%);
+      border-color: rgba(252, 165, 165, 0.45);
+      color: #fef2f2;
+    }
+
+    .pulse-ring {
+      animation: pulseRing 1.6s infinite;
+    }
+
+    @keyframes pulseRing {
+      0% { box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.7); }
+      70% { box-shadow: 0 0 0 10px rgba(251, 191, 36, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(251, 191, 36, 0); }
+    }
+
+    /* 自訂捲軸 */
+    .custom-scroll::-webkit-scrollbar {
+      width: 5px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.4);
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(94, 234, 212, 0.35);
+      border-radius: 999px;
+    }
+
+    /* Toast 動畫 */
+    @keyframes slideDownFade {
+      0% { opacity: 0; transform: translate(-50%, -14px); }
+      12% { opacity: 1; transform: translate(-50%, 0); }
+      88% { opacity: 1; transform: translate(-50%, 0); }
+      100% { opacity: 0; transform: translate(-50%, -10px); }
+    }
+    .toast-anim {
+      animation: slideDownFade 3.4s ease forwards;
+    }
+  </style>
+</head>
+<body class="h-screen w-screen flex flex-col overflow-hidden bg-[#0b0f16]">
+
+  <!-- ==================== 頂部 HUD 狀態列 ==================== -->
+  <header class="w-full z-20 glass-panel border-b border-slate-700/60 px-3 py-2 sm:px-5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+    <!-- 左側：場景與日夜時鐘 -->
+    <div class="flex items-center gap-2 sm:gap-3">
+      <div id="sceneBadge" class="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-teal-950/80 border border-teal-500/40">
+        <i id="sceneIcon" class="fa-solid fa-moon text-teal-300 text-sm"></i>
+        <div class="leading-tight">
+          <div id="sceneTitle" class="text-xs sm:text-sm font-black tracking-wide text-teal-200">迷霧小鎮</div>
+          <div id="timeDisplay" class="text-[11px] font-mono-tech text-slate-300">DAY 1 · 白天 09:00</div>
+        </div>
+      </div>
+
+      <!-- 路線動態趨勢膠囊 -->
+      <div id="routeBadge" class="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800/80 border border-slate-600/50 text-xs font-bold text-slate-200">
+        <i class="fa-solid fa-compass text-amber-400"></i>
+        <span id="routeText">潛伏平衡期</span>
+      </div>
+    </div>
+
+    <!-- 中央：雙核心指標 + 擬態能量 -->
+    <div class="flex items-center gap-3 sm:gap-5 flex-1 justify-center max-w-2xl">
+      <!-- 人類警戒度 -->
+      <div class="flex-1 min-w-[90px] max-w-[180px]">
+        <div class="flex justify-between items-center text-[11px] sm:text-xs font-bold mb-1">
+          <span class="text-rose-400 flex items-center gap-1"><i class="fa-solid fa-triangle-exclamation"></i>人類警戒</span>
+          <span id="alertVal" class="font-mono-tech text-rose-300">12%</span>
+        </div>
+        <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden border border-slate-700">
+          <div id="alertBar" class="h-full bg-gradient-to-r from-amber-500 to-rose-600 transition-all duration-300" style="width: 12%"></div>
+        </div>
+      </div>
+
+      <!-- 科技依賴度 -->
+      <div class="flex-1 min-w-[90px] max-w-[180px]">
+        <div class="flex justify-between items-center text-[11px] sm:text-xs font-bold mb-1">
+          <span class="text-teal-400 flex items-center gap-1"><i class="fa-solid fa-microchip"></i>科技依賴</span>
+          <span id="techVal" class="font-mono-tech text-teal-300">5%</span>
+        </div>
+        <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden border border-slate-700">
+          <div id="techBar" class="h-full bg-gradient-to-r from-cyan-500 to-teal-400 transition-all duration-300" style="width: 5%"></div>
+        </div>
+      </div>
+
+      <!-- 擬態能量 -->
+      <div class="flex-1 min-w-[80px] max-w-[140px]">
+        <div class="flex justify-between items-center text-[11px] sm:text-xs font-bold mb-1">
+          <span class="text-purple-400 flex items-center gap-1"><i class="fa-solid fa-bolt"></i>能量</span>
+          <span id="energyVal" class="font-mono-tech text-purple-300">100</span>
+        </div>
+        <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden border border-slate-700">
+          <div id="energyBar" class="h-full bg-gradient-to-r from-purple-600 to-fuchsia-400 transition-all duration-150" style="width: 100%"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 右側：功能開關 -->
+    <div class="flex items-center gap-1.5 sm:gap-2">
+      <button id="camModeBtn" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-500/50 text-xs font-bold text-amber-200 flex items-center gap-1.5" title="切換電影越肩 / 戰術俯瞰視角 [V]">
+        <i class="fa-solid fa-video text-amber-400"></i>
+        <span id="camModeText" class="hidden sm:inline">越肩視角</span>
+      </button>
+      <button id="rainBtn" class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 border border-cyan-500/50 text-cyan-300 flex items-center justify-center" title="切換寫實細雨天氣">
+        <i id="rainIcon" class="fa-solid fa-cloud-rain text-sm"></i>
+      </button>
+      <button id="toggleInfoBtn" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-slate-200 flex items-center gap-1.5" title="情報與 AI 反制面板">
+        <i class="fa-solid fa-folder-open text-teal-400"></i>
+        <span class="hidden sm:inline">情報</span>
+        <span id="secretCountBadge" class="px-1.5 py-0.5 text-[10px] rounded-full bg-teal-600 text-white font-mono-tech">0</span>
+      </button>
+      <button id="soundBtn" class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 flex items-center justify-center" title="音效開關">
+        <i id="soundIcon" class="fa-solid fa-volume-high text-sm"></i>
+      </button>
+      <button id="helpBtn" class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 flex items-center justify-center" title="玩法說明">
+        <i class="fa-solid fa-circle-question text-sm"></i>
+      </button>
+    </div>
+  </header>
+
+  <!-- ==================== 中央遊戲畫布區域 ==================== -->
+  <main class="relative flex-1 w-full overflow-hidden">
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- 3D 空間投影 2D 標籤與讀心氣泡層 -->
+    <div id="worldLabels" class="absolute inset-0 pointer-events-none overflow-hidden z-[5]"></div>
+
+    <!-- 讀心視野濾鏡層 -->
+    <div id="mindOverlay" class="mind-vision-overlay absolute inset-0 opacity-0"></div>
+
+    <!-- 左上浮動：目前偽裝身分與任務引導 -->
+    <div class="absolute top-3 left-3 z-10 flex flex-col gap-2 pointer-events-none max-w-[270px] sm:max-w-xs">
+      <!-- 身分狀態卡 -->
+      <div class="glass-panel rounded-2xl px-3.5 py-2.5 flex items-center gap-3 pointer-events-auto">
+        <div id="identityAvatar" class="w-10 h-10 rounded-xl bg-slate-700 border-2 border-teal-400 flex items-center justify-center text-lg shrink-0">
+          🕵️
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5">
+            <span class="text-[10px] uppercase tracking-wider font-bold text-slate-400">目前型態</span>
+            <span id="formTag" class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-teal-900/90 text-teal-300 border border-teal-500/40">人類偽裝</span>
+          </div>
+          <div id="identityName" class="text-sm font-black text-white truncate">外地旅人（初始偽裝）</div>
+          <div id="doppelWarning" class="hidden text-[11px] font-bold text-rose-400 animate-pulse mt-0.5">
+            <i class="fa-solid fa-skull-crossbones mr-1"></i>本尊就在附近！快避開！
+          </div>
+        </div>
+      </div>
+
+      <!-- 動態引導提示 -->
+      <div id="objectiveCard" class="glass-panel rounded-xl px-3 py-2 border-l-4 border-teal-400 text-xs text-slate-200 leading-relaxed">
+        <span class="font-bold text-teal-300"><i class="fa-solid fa-bullseye mr-1"></i>指引：</span>
+        <span id="objectiveText">移動靠近鎮民（WASD 或點擊地面），按「讀心視野」偷看內心，再按「深度讀心」挖掘秘密！</span>
+      </div>
+
+      <!-- 離線 AI 已學習的反制徽章 -->
+      <div id="aiBadges" class="flex flex-wrap gap-1.5"></div>
+    </div>
+
+    <!-- 右上浮動：情報拼圖 & AI 學習面板（可摺疊） -->
+    <aside id="intelDrawer" class="hidden absolute top-3 right-3 z-20 w-72 sm:w-80 max-h-[72vh] glass-panel rounded-2xl p-3.5 flex flex-col gap-3 overflow-y-auto custom-scroll">
+      <div class="flex items-center justify-between border-b border-slate-700 pb-2">
+        <h3 class="text-sm font-black text-teal-300 flex items-center gap-1.5">
+          <i class="fa-solid fa-brain"></i> 讀心情報與 AI 動態
+        </h3>
+        <button id="closeIntelBtn" class="text-slate-400 hover:text-white text-sm px-1.5">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <!-- 已收集的秘密標籤 -->
+      <div>
+        <div class="text-xs font-bold text-slate-400 mb-1.5 flex justify-between">
+          <span>已破解秘密標籤（離線拼圖）</span>
+          <span id="secretDrawerCount" class="text-teal-400 font-mono-tech">0 / 8</span>
+        </div>
+        <div id="secretsList" class="flex flex-col gap-1.5 text-xs">
+          <div class="text-slate-500 italic py-1">尚未透過「深度讀心」取得任何秘密...</div>
+        </div>
+      </div>
+
+      <!-- 離線權重 AI 監測矩陣 -->
+      <div class="border-t border-slate-700/80 pt-2.5">
+        <div class="text-xs font-bold text-amber-400 mb-1.5 flex items-center gap-1">
+          <i class="fa-solid fa-robot"></i> 小鎮離線 AI 學習狀態
+        </div>
+        <div id="aiHabitBars" class="space-y-2 text-[11px]">
+          <!-- 動態渲染 -->
+        </div>
+      </div>
+
+      <!-- 近期謠言與事件紀錄 -->
+      <div class="border-t border-slate-700/80 pt-2.5">
+        <div class="text-xs font-bold text-slate-400 mb-1.5">小鎮動態紀錄</div>
+        <div id="eventLog" class="space-y-1 text-[11px] text-slate-300 max-h-32 overflow-y-auto custom-scroll">
+          <div>• 降落於迷霧小鎮外圍，偽裝模組啟動。</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 中上浮動 Toast 通知區 -->
+    <div id="toastContainer" class="absolute top-4 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2 pointer-events-none w-[90%] max-w-md"></div>
+
+    <!-- 左下：GTA 風格即時街區雷達小地圖 -->
+    <div class="absolute bottom-3 left-3 z-10 glass-panel rounded-2xl p-1.5 pointer-events-none border border-teal-500/35 shadow-2xl">
+      <div class="relative w-32 h-24 sm:w-44 sm:h-32 rounded-xl overflow-hidden bg-slate-950/90 border border-slate-700/70">
+        <canvas id="minimapCanvas" width="176" height="128" class="w-full h-full block"></canvas>
+        <div id="minimapLabel" class="absolute top-1 left-1.5 text-[9px] font-mono-tech font-bold text-teal-300/90 tracking-wider">RADAR · 街區分佈</div>
+      </div>
+    </div>
+
+    <!-- 右下提示（桌面/觸控皆適用） -->
+    <div class="hidden sm:flex absolute bottom-3 right-3 z-10 glass-panel rounded-xl px-3 py-1.5 text-[11px] text-slate-300 items-center gap-3 pointer-events-none">
+      <span><kbd class="px-1.5 py-0.5 rounded bg-slate-700 text-white font-mono-tech">WASD</kbd> 移動 · <kbd class="px-1.5 py-0.5 rounded bg-slate-700 text-white font-mono-tech">Shift</kbd> 奔跑</span>
+      <span class="text-slate-600">|</span>
+      <span><strong class="text-amber-300">滑鼠拖曳</strong> 旋轉視角 · <kbd class="px-1.5 py-0.5 rounded bg-slate-700 text-white font-mono-tech">V</kbd> 越肩／俯瞰</span>
+    </div>
+  </main>
+
+  <!-- ==================== 底部操作列（位於畫布外，居中好點按） ==================== -->
+  <footer class="w-full z-20 glass-panel border-t border-slate-700/70 px-2 py-2.5 sm:px-6 sm:py-3 shrink-0">
+    <div class="max-w-4xl mx-auto flex items-center justify-center gap-2 sm:gap-3 flex-wrap">
+      <!-- 讀心視野 -->
+      <button id="btnMindVision" class="game-btn btn-teal px-3 py-2 sm:px-4 sm:py-2.5 min-w-[68px] sm:min-w-[104px]">
+        <div class="flex items-center gap-1.5 text-xs sm:text-sm">
+          <i class="fa-solid fa-eye"></i>
+          <span>讀心視野</span>
+        </div>
+        <span class="text-[10px] opacity-80 font-mono-tech hidden sm:inline">[Space] 切換</span>
+      </button>
+
+      <!-- 深度讀心 -->
+      <button id="btnDeepProbe" class="game-btn btn-amber px-3 py-2 sm:px-4 sm:py-2.5 min-w-[68px] sm:min-w-[104px]" disabled>
+        <div class="flex items-center gap-1.5 text-xs sm:text-sm">
+          <i class="fa-solid fa-wave-square"></i>
+          <span>深度讀心</span>
+        </div>
+        <span class="text-[10px] opacity-80 font-mono-tech hidden sm:inline">[E] 挖秘密</span>
+      </button>
+
+      <!-- 互動 / 操弄 / 勒索 / 交易 -->
+      <button id="btnInteract" class="game-btn btn-teal px-3 py-2 sm:px-4 sm:py-2.5 min-w-[68px] sm:min-w-[108px]" disabled>
+        <div class="flex items-center gap-1.5 text-xs sm:text-sm">
+          <i class="fa-solid fa-comments"></i>
+          <span id="interactLabel">對話操弄</span>
+        </div>
+        <span class="text-[10px] opacity-80 font-mono-tech hidden sm:inline">[F] 互動</span>
+      </button>
+
+      <!-- 擬態目標 NPC -->
+      <button id="btnMimicNpc" class="game-btn btn-purple px-3 py-2 sm:px-4 sm:py-2.5 min-w-[68px] sm:min-w-[104px]" disabled>
+        <div class="flex items-center gap-1.5 text-xs sm:text-sm">
+          <i class="fa-solid fa-masks-theater"></i>
+          <span>百變擬態</span>
+        </div>
+        <span class="text-[10px] opacity-80 font-mono-tech hidden sm:inline">[Q] 複製身分</span>
+      </button>
+
+      <!-- 物件偽裝 -->
+      <button id="btnPropForm" class="game-btn btn-slate px-3 py-2 sm:px-4 sm:py-2.5 min-w-[64px] sm:min-w-[98px]">
+        <div class="flex items-center gap-1.5 text-xs sm:text-sm">
+          <i class="fa-solid fa-seedling"></i>
+          <span id="propLabel">擬態盆栽</span>
+        </div>
+        <span class="text-[10px] opacity-80 font-mono-tech hidden sm:inline">[R] 躲藏竊聽</span>
+      </button>
+
+      <!-- 外星真身 -->
+      <button id="btnTrueForm" class="game-btn btn-red px-3 py-2 sm:px-4 sm:py-2.5 min-w-[64px] sm:min-w-[98px]">
+        <div class="flex items-center gap-1.5 text-xs sm:text-sm">
+          <i class="fa-solid fa-spaghetti-monster-flying"></i>
+          <span id="trueFormLabel">外星真身</span>
+        </div>
+        <span class="text-[10px] opacity-80 font-mono-tech hidden sm:inline">[T] 充能/破壞</span>
+      </button>
+    </div>
+  </footer>
+
+  <!-- ==================== 互動 / 對話 / 生活破綻檢定 Modal ==================== -->
+  <div id="interactionModal" class="hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="glass-panel rounded-2xl w-full max-w-lg border border-teal-500/40 overflow-hidden shadow-2xl">
+      <!-- 標頭 -->
+      <div class="bg-slate-900/90 px-5 py-4 border-b border-slate-700/80 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <div id="modalAvatar" class="w-12 h-12 rounded-xl bg-slate-800 border border-slate-600 flex items-center justify-center text-2xl">👤</div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h3 id="modalNpcName" class="text-lg font-black text-white">鎮長林國棟</h3>
+              <span id="modalFaction" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-900/80 text-amber-300 border border-amber-500/40">權力線</span>
+            </div>
+            <p id="modalRole" class="text-xs text-slate-400">小鎮最高行政長官</p>
+          </div>
+        </div>
+        <button id="closeModalBtn" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <!-- 內容：表面台詞 vs 讀心 OS -->
+      <div class="p-5 space-y-4">
+        <div class="bg-slate-800/75 rounded-xl p-3.5 border border-slate-700">
+          <div class="text-[11px] font-bold text-slate-400 mb-1"><i class="fa-solid fa-comment-dots mr-1"></i>表面台詞</div>
+          <p id="modalSurface" class="text-sm sm:text-base text-white leading-relaxed">「你好啊，最近小鎮治安還算平靜吧？」</p>
+        </div>
+
+        <div id="modalMindBox" class="bg-teal-950/60 rounded-xl p-3.5 border border-teal-500/40">
+          <div class="text-[11px] font-bold text-teal-300 mb-1 flex items-center justify-between">
+            <span><i class="fa-solid fa-brain mr-1"></i>讀心竊聽到的真實想法</span>
+            <span id="modalSusTag" class="text-rose-300 font-mono-tech">懷疑度 0%</span>
+          </div>
+          <p id="modalThought" class="text-sm text-teal-100 leading-relaxed">「希望沒人發現我偷偷訂花送給外面的對象...」</p>
+        </div>
+
+        <!-- 選項區 -->
+        <div id="modalOptions" class="flex flex-col gap-2.5 pt-1">
+          <!-- 動態產生互動按鈕 -->
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 開始畫面 / 說明 Modal ==================== -->
+  <div id="startModal" class="fixed inset-0 z-50 bg-[#070b11]/92 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
+    <div class="glass-panel rounded-3xl w-full max-w-2xl border border-teal-500/40 p-6 sm:p-8 shadow-2xl my-auto">
+      <div class="flex items-center gap-2 text-teal-400 text-xs font-bold tracking-widest uppercase mb-2">
+        <i class="fa-solid fa-satellite-dish"></i> 單機 MVP 原型 · 離線權重 AI 驅動
+      </div>
+      <h1 class="text-2xl sm:text-4xl font-black text-white tracking-tight mb-2">
+        擬態讀心：<span class="text-teal-400">外星潛伏沙盒</span>
+      </h1>
+      <p class="text-sm sm:text-base text-slate-300 mb-5 leading-relaxed">
+        你是一隻墜落在封閉小鎮的「百變讀心外星人」。看穿 16 位鎮民微笑背後的秘密，化身他們的模樣操弄局勢——就算潛伏失敗被抓進地下實驗室，也能靠讀心術反客為主！
+      </p>
+
+      <!-- 核心機制 3 卡片 -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
+        <div class="bg-slate-900/80 border border-slate-700/80 rounded-2xl p-3.5">
+          <div class="text-teal-400 text-lg mb-1"><i class="fa-solid fa-brain"></i></div>
+          <div class="font-bold text-sm text-white mb-1">三層讀心博弈</div>
+          <p class="text-xs text-slate-400 leading-relaxed">開啟「讀心視野」偷看表層念頭；按「深度讀心」挖出密碼與把柄（但會讓對方頭痛起疑）。</p>
+        </div>
+        <div class="bg-slate-900/80 border border-slate-700/80 rounded-2xl p-3.5">
+          <div class="text-purple-400 text-lg mb-1"><i class="fa-solid fa-masks-theater"></i></div>
+          <div class="font-bold text-sm text-white mb-1">百變擬態危機</div>
+          <p class="text-xs text-slate-400 leading-relaxed">複製鎮民外表、變身盆栽竊聽，或切回外星真身高速充能與破壞。小心別撞見本尊！</p>
+        </div>
+        <div class="bg-slate-900/80 border border-slate-700/80 rounded-2xl p-3.5">
+          <div class="text-rose-400 text-lg mb-1"><i class="fa-solid fa-code-branch"></i></div>
+          <div class="font-bold text-sm text-white mb-1">三線結局與反殺</div>
+          <p class="text-xs text-slate-400 leading-relaxed">低警戒高依賴走向「和平合作」；勒索權貴走向「暗中統治」；警戒爆表觸發「實驗室越獄反殺」。</p>
+        </div>
+      </div>
+
+      <!-- 按鈕區 -->
+      <div class="flex flex-col sm:flex-row gap-3 justify-end items-center">
+        <button id="demoLabBtn" class="w-full sm:w-auto px-5 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-rose-500/40 text-rose-300 font-bold text-sm transition cursor-pointer">
+          <i class="fa-solid fa-flask mr-1.5"></i>直接試玩「被抓實驗室反殺」
+        </button>
+        <button id="startGameBtn" class="w-full sm:w-auto game-btn btn-teal px-8 py-3.5 text-base flex-row gap-2">
+          <i class="fa-solid fa-play"></i>
+          <span>開始潛伏迷霧小鎮</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 結局 / 轉場 Modal ==================== -->
+  <div id="endingModal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="glass-panel rounded-3xl w-full max-w-lg border border-teal-400/50 p-6 sm:p-8 text-center shadow-2xl">
+      <div id="endingIcon" class="w-16 h-16 mx-auto rounded-2xl bg-teal-900/80 border border-teal-400 flex items-center justify-center text-3xl mb-4">
+        🛸
+      </div>
+      <div id="endingTag" class="text-xs font-bold uppercase tracking-widest text-teal-400 mb-1">路線達成</div>
+      <h2 id="endingTitle" class="text-2xl sm:text-3xl font-black text-white mb-3">和平合作線：特聘外星顧問</h2>
+      <p id="endingDesc" class="text-sm sm:text-base text-slate-300 leading-relaxed mb-6"></p>
+
+      <div id="endingStats" class="grid grid-cols-3 gap-2 bg-slate-900/80 rounded-2xl p-3 mb-6 text-xs">
+        <!-- 動態統計 -->
+      </div>
+
+      <div class="flex flex-col sm:flex-row gap-3 justify-center">
+        <button id="endingContinueBtn" class="hidden game-btn btn-amber px-6 py-3 text-sm flex-row gap-2">
+          <i class="fa-solid fa-arrow-right"></i>
+          <span id="endingContinueText">進入地下實驗室</span>
+        </button>
+        <button id="restartGameBtn" class="game-btn btn-teal px-6 py-3 text-sm flex-row gap-2">
+          <i class="fa-solid fa-rotate-right"></i>
+          <span>重新開局</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * ============================================================================
+     * 擬態讀心：外星潛伏沙盒 (Three.js 3D 版)
+     * ----------------------------------------------------------------------------
+     * 架構設計原則（預留未來連線擴充）：
+     * 1. 控制權分離 (Entity vs. Controller)：角色邏輯與 3D 渲染模型解耦。
+     * 2. 事件驅動 (Event Bus)：核心數值、秘密、謠言皆經由 dispatchEvent() 處理。
+     * 3. 離線權重 AI (Utility AI)：透過玩家習慣計數器觸發小鎮反制（零 LLM 成本）。
+     * 4. 全程序化 3D 美術：純 Three.js 幾何體、動態日夜光照、陰影與粒子，免外部貼圖。
+     * ============================================================================
+     */
+
+    // ==================== 1. Web Audio API 輕量音效引擎 ====================
+    class AudioEngine {
+      constructor() {
+        this.ctx = null;
+        this.enabled = true;
+      }
+
+      init() {
+        if (!this.ctx && (window.AudioContext || window.webkitAudioContext)) {
+          try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            this.ctx = new AudioCtx();
+          } catch (e) {
+            this.enabled = false;
+          }
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+      }
+
+      playTone(freq, type = 'sine', duration = 0.15, gainVal = 0.12, slideTo = null) {
+        if (!this.enabled) return;
+        this.init();
+        if (!this.ctx) return;
+        try {
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+          if (slideTo) {
+            osc.frequency.exponentialRampToValueAtTime(slideTo, this.ctx.currentTime + duration);
+          }
+          gain.gain.setValueAtTime(gainVal, this.ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start();
+          osc.stop(this.ctx.currentTime + duration);
+        } catch (e) {
+          // 忽略瀏覽器音訊限制
+        }
+      }
+
+      playMindToggle(on) { this.playTone(on ? 320 : 540, 'sine', 0.22, 0.1, on ? 680 : 280); }
+      playDeepProbe() {
+        this.playTone(440, 'triangle', 0.18, 0.12, 880);
+        setTimeout(() => this.playTone(660, 'sine', 0.24, 0.1, 990), 90);
+      }
+      playShapeshift() {
+        this.playTone(180, 'sawtooth', 0.25, 0.08, 420);
+        setTimeout(() => this.playTone(300, 'sine', 0.18, 0.09, 220), 100);
+      }
+      playAlert() {
+        this.playTone(580, 'square', 0.14, 0.09, 460);
+        setTimeout(() => this.playTone(580, 'square', 0.18, 0.09, 420), 170);
+      }
+      playSuccess() {
+        this.playTone(523.25, 'sine', 0.14, 0.1);
+        setTimeout(() => this.playTone(659.25, 'sine', 0.14, 0.1), 100);
+        setTimeout(() => this.playTone(783.99, 'sine', 0.25, 0.12), 200);
+      }
+      playRumor() { this.playTone(720, 'sine', 0.12, 0.05, 520); }
+    }
+
+    const audio = new AudioEngine();
+
+    // ==================== 2. 遊戲靜態資料與 3D 座標比例 ====================
+    // 擴大為 GTA 街區感尺度的開放小鎮（3000x2000 邏輯單位 = 150x100 3D 單位，面積為原先 3.6 倍）
+    const WORLD_W = 3000;
+    const WORLD_H = 2000;
+    const SCALE = 0.05; // 邏輯座標 20px = 3D 世界 1 單位
+
+    const to3DX = (x) => x * SCALE;
+    const to3DZ = (y) => y * SCALE;
+
+    // 派系樣式設定
+    const FACTIONS = {
+      authority: { name: '權力線', color: '#f59e0b', hex: 0xd97706, badgeBg: 'bg-amber-900/80 text-amber-200 border-amber-500/40' },
+      tech:      { name: '技術線', color: '#14b8a6', hex: 0x0d9488, badgeBg: 'bg-teal-900/80 text-teal-200 border-teal-500/40' },
+      gossip:    { name: '八卦節點', color: '#f43f5e', hex: 0xe11d48, badgeBg: 'bg-rose-900/80 text-rose-200 border-rose-500/40' },
+      citizen:   { name: '一般鎮民', color: '#94a3b8', hex: 0x64748b, badgeBg: 'bg-slate-800 text-slate-200 border-slate-500/40' }
+    };
+
+    // 小鎮多街區 3D 建築配置（四大核心地標 + 社區診所、住宅、商街與倉儲，街距寬敞自然）
+    const TOWN_BUILDINGS = [
+      { id: 'hall',        name: '市政廳',         x: 170,  y: 110,  w: 380, h: 210, height: 6.4, wallHex: 0x334155, roofHex: 0x1e293b, accentHex: 0xf59e0b, icon: '🏛️' },
+      { id: 'clinic',      name: '北區診所',       x: 840,  y: 110,  w: 320, h: 200, height: 4.6, wallHex: 0x475569, roofHex: 0x263241, accentHex: 0x38bdf8, icon: '🏥' },
+      { id: 'apt_north',   name: '楓葉社區公寓',   x: 1740, y: 110,  w: 360, h: 200, height: 6.8, wallHex: 0x4b5563, roofHex: 0x1f2937, accentHex: 0x94a3b8, icon: '🏢' },
+      { id: 'police',      name: '警局與監控室',   x: 2450, y: 110,  w: 380, h: 210, height: 5.5, wallHex: 0x263248, roofHex: 0x1b2436, accentHex: 0xef4444, icon: '🚓' },
+      { id: 'west_houses', name: '西街住宅區',     x: 190,  y: 550,  w: 300, h: 260, height: 4.4, wallHex: 0x574c45, roofHex: 0x2d2622, accentHex: 0xd97706, icon: '🏘️' },
+      { id: 'east_shops',  name: '東區商店街',     x: 2480, y: 550,  w: 320, h: 260, height: 4.8, wallHex: 0x3f4c59, roofHex: 0x222b33, accentHex: 0x14b8a6, icon: '🏪' },
+      { id: 'bar',         name: '老街酒吧',       x: 170,  y: 1670, w: 390, h: 210, height: 4.8, wallHex: 0x3d2c42, roofHex: 0x2a1d2e, accentHex: 0xf43f5e, icon: '🍻' },
+      { id: 'grocery',     name: '王阿姨雜貨商行', x: 840,  y: 1680, w: 320, h: 190, height: 4.2, wallHex: 0x59443e, roofHex: 0x2f2320, accentHex: 0xfb7185, icon: '🧺' },
+      { id: 'garage',      name: '南區貨運車庫',   x: 1740, y: 1680, w: 340, h: 190, height: 4.5, wallHex: 0x3b424c, roofHex: 0x1f242b, accentHex: 0x64748b, icon: '🚚' },
+      { id: 'power',       name: '水電與研究站',   x: 2440, y: 1660, w: 400, h: 220, height: 5.8, wallHex: 0x1b3a40, roofHex: 0x11272b, accentHex: 0x14b8a6, icon: '⚡' },
+      { id: 'plaza',       name: '中心噴水廣場',   x: 1240, y: 780,  w: 520, h: 440, height: 0.3, wallHex: 0x243447, roofHex: 0x1e293b, accentHex: 0x38bdf8, icon: '⛲', isPlaza: true }
+    ];
+
+    // 小鎮設施互動點（對應各區建築門前）
+    const TOWN_STATIONS = [
+      { id: 'power_grid', name: '高壓配電盤', x: 2410, y: 1740, icon: '⚡', hex: 0x14b8a6, desc: '真身狀態可偷取能量或植入外星節能晶片。', type: 'power' },
+      { id: 'cctv_hub', name: '警局監控主機', x: 2420, y: 240, icon: '📡', hex: 0xf59e0b, desc: '偽裝成權力線或真身狀態可關閉宵禁探照燈並降低警戒。', type: 'police' },
+      { id: 'notice_board', name: '廣場八卦佈告欄', x: 1500, y: 760, icon: '📰', hex: 0x38bdf8, desc: '可張貼偽造聲明轉移鎮民注意力。', type: 'plaza' }
+    ];
+
+    // 16 位小鎮 NPC 資料（均勻分散於全鎮 10 個獨立街區，每區僅 1~2 人自然活動，避免扎堆）
+    const NPC_TEMPLATES = [
+      {
+        id: 'mayor', name: '鎮長林國棟', role: '鎮長 · 掌控市政與宵禁', faction: 'authority', avatar: '🎩',
+        coatHex: 0x1e293b, hatType: 'tophat',
+        home: { x: 360, y: 365 }, patrol: [{ x: 360, y: 365 }, { x: 610, y: 425 }, { x: 220, y: 425 }],
+        surface: '「為了大家的安全，我每天都在為鎮上操勞呢。」',
+        thought: '「市政廳保險箱密碼設成秘密戀人生日，應該沒人猜得到吧？」',
+        fakeThought: '「今天午餐該吃牛肉麵還是便當呢？」',
+        secretId: 'mayor_safe', secretTitle: '鎮長保險箱線索', secretDesc: '保險箱密碼是鎮長秘密外遇對象的生日。',
+        smallTalk: {
+          q: '「對了，上次市政會議我提的新路燈預算，你覺得怎麼樣？」',
+          options: [
+            { text: '「非常英明，鎮民都稱讚您有遠見！」', ok: true, hint: true },
+            { text: '「路燈波長會干擾我母星的通訊頻率。」', ok: false },
+            { text: '「我記得好像還需要再評估一下。」', ok: true }
+          ]
+        }
+      },
+      {
+        id: 'secretary', name: '秘書小薇', role: '鎮長秘書 · 掌管行程', faction: 'authority', avatar: '📋',
+        coatHex: 0xb45309, hatType: 'bun',
+        home: { x: 670, y: 350 }, patrol: [{ x: 670, y: 350 }, { x: 860, y: 425 }, { x: 670, y: 690 }],
+        surface: '「鎮長行程滿檔，有事請先預約喔。」',
+        thought: '「鎮長又叫我偷偷訂 10/14 的紅玫瑰給神秘對象，真累人...」',
+        fakeThought: '「下午三點要印會議紀錄。」',
+        secretId: 'secret_date', secretTitle: '秘密日期 10/14', secretDesc: '鎮長偷訂 10/14 紅玫瑰送給外遇對象——拼起來就是保險箱密碼！',
+        nudgeable: true, nudgeThought: '「好想偷溜去老街買杯飲料休息一下...」'
+      },
+      {
+        id: 'sheriff', name: '警長老陳', role: '警長 · 高警戒時會逮捕你', faction: 'authority', avatar: '👮',
+        coatHex: 0x1d4ed8, hatType: 'cap',
+        home: { x: 2620, y: 365 }, patrol: [{ x: 2620, y: 365 }, { x: 2335, y: 430 }, { x: 2335, y: 860 }, { x: 2740, y: 430 }],
+        surface: '「站住，最近鎮上不太平，別在奇怪的地方晃。」',
+        thought: '「其實警局西側監控壞三天了，而且我還偷偷藏了幾箱私酒...」',
+        fakeThought: '「一切正常，沒有任何異常。」',
+        secretId: 'sheriff_booze', secretTitle: '警長私酒把柄', secretDesc: '警長在值勤室偷藏走私酒，還隱瞞監控盲區。',
+        isEnforcer: true
+      },
+      {
+        id: 'guard1', name: '警員阿豪', role: '巡邏警員', faction: 'authority', avatar: '🚔',
+        coatHex: 0x2563eb, hatType: 'cap',
+        home: { x: 2140, y: 430 }, patrol: [{ x: 2140, y: 430 }, { x: 1500, y: 430 }, { x: 1860, y: 720 }],
+        surface: '「例行巡邏中，請配合盤查。」',
+        thought: '「好想偷溜去老街酒吧抽根菸喝一口，警長不在應該沒事吧...」',
+        secretId: 'patrol_gap', secretTitle: '巡邏換班空檔', secretDesc: '警員常趁警長不注意偷溜去老街酒吧。',
+        nudgeable: true, nudgeThought: '「真的超想現在就去老街酒吧偷懶五分鐘！」',
+        isEnforcer: true
+      },
+      {
+        id: 'guard2', name: '保全大壯', role: '研究站保全', faction: 'authority', avatar: '🛡️',
+        coatHex: 0x475569, hatType: 'helmet',
+        home: { x: 2410, y: 1600 }, patrol: [{ x: 2410, y: 1600 }, { x: 2335, y: 1360 }, { x: 2760, y: 1580 }],
+        surface: '「水電研究站重地，閒人勿近。」',
+        thought: '「昨晚好像看到一道紫光閃過去，該不會有賊吧？」',
+        nudgeable: true, nudgeThought: '「肚子咕嚕咕嚕叫，好想去雜貨店買肉包...」'
+      },
+      {
+        id: 'engineer', name: '總工程師周博', role: '發電與研究站長 · 渴望黑科技', faction: 'tech', avatar: '🧑‍🔬',
+        coatHex: 0x0f766e, hatType: 'visor',
+        home: { x: 2660, y: 1590 }, patrol: [{ x: 2660, y: 1590 }, { x: 2335, y: 1575 }, { x: 2335, y: 1120 }],
+        surface: '「小鎮的舊發電機快撐不住了，真傷腦筋。」',
+        thought: '「如果能拿到超高密度微核能源，我就能拿國家科學獎了！」',
+        fakeThought: '「明天的電壓報告還沒寫完。」',
+        secretId: 'tech_energy', secretTitle: '能源技術渴求', secretDesc: '周博急需高密度外星能源解決全鎮缺電，願意提供保護換取技術。',
+        wantsTech: 'micro_core', techOfferName: '釋出「外星微核電池圖紙」'
+      },
+      {
+        id: 'doctor', name: '林醫師', role: '小鎮診所醫師 · 偵測生理破綻', faction: 'tech', avatar: '🩺',
+        coatHex: 0xe2e8f0, hatType: 'visor',
+        home: { x: 1000, y: 360 }, patrol: [{ x: 1000, y: 360 }, { x: 1360, y: 430 }, { x: 760, y: 430 }],
+        surface: '「你臉色有點特別，平常作息正常嗎？」',
+        thought: '「鎮上流行的怪病一直找不到特效藥，要是能突破基因療法就好了...」',
+        secretId: 'tech_med', secretTitle: '怪病特效藥需求', secretDesc: '林醫師苦於鎮上怪病無解，對先進生醫技術毫無抵抗力。',
+        wantsTech: 'bio_cure', techOfferName: '提供「外星基因修復藥劑」',
+        canScanResidue: true
+      },
+      {
+        id: 'tech1', name: '電機技師阿凱', role: '線路維修員 · 帶能量偵測儀', faction: 'tech', avatar: '🔧',
+        coatHex: 0x0284c7, hatType: 'helmet',
+        home: { x: 2040, y: 1580 }, patrol: [{ x: 2040, y: 1580 }, { x: 1580, y: 1580 }, { x: 2290, y: 1580 }],
+        surface: '「最近電網常出現奇怪的電磁波尖峰。」',
+        thought: '「我的手持偵測儀只要掃到不明能量殘留就會逼逼叫！」',
+        secretId: 'scanner_freq', secretTitle: '偵測儀干擾頻段', secretDesc: '阿凱的偵測儀會追蹤真身留下的紫色殘留。',
+        canScanResidue: true
+      },
+      {
+        id: 'tech2', name: '研究員小美', role: '資料分析師', faction: 'tech', avatar: '💻',
+        coatHex: 0x14b8a6, hatType: 'bun',
+        home: { x: 2560, y: 980 }, patrol: [{ x: 2560, y: 980 }, { x: 2820, y: 980 }, { x: 2040, y: 1000 }],
+        surface: '「我在收集小鎮的異常氣候數據。」',
+        thought: '「老闆其實在地下室偷偷蓋了一座收容實驗室...」',
+        secretId: 'lab_exists', secretTitle: '地下實驗室情報', secretDesc: '研究站地底藏有收容設施，實習生對主管極度不滿。'
+      },
+      {
+        id: 'bartender', name: '酒保阿福', role: '老街酒吧老闆 · 地下情報網', faction: 'gossip', avatar: '🍸',
+        coatHex: 0x9f1239, hatType: 'none',
+        home: { x: 360, y: 1620 }, patrol: [{ x: 360, y: 1620 }, { x: 640, y: 1575 }, { x: 190, y: 1575 }],
+        surface: '「來一杯嗎？小鎮裡什麼風吹草動都逃不過我耳朵。」',
+        thought: '「只要給點甜頭或獨家八卦，我就能幫人把風向整個帶偏。」',
+        secretId: 'gossip_spin', secretTitle: '酒吧帶風向管道', secretDesc: '透過酒保阿福散播假八卦，可大幅壓低全鎮警戒度！',
+        isGossipHub: true
+      },
+      {
+        id: 'auntie', name: '雜貨店王阿姨', role: '最強八卦擴音器', faction: 'gossip', avatar: '🧺',
+        coatHex: 0xe11d48, hatType: 'bun',
+        home: { x: 1000, y: 1620 }, patrol: [{ x: 1000, y: 1620 }, { x: 700, y: 1575 }, { x: 1320, y: 1575 }],
+        surface: '「哎呀新面孔！剛泡好滾燙的熱咖啡，趁熱喝一口吧！」',
+        thought: '「這傢伙講話怪怪的，我等下一定要跟街坊鄰居好好聊聊！」',
+        isGossipHub: true,
+        smallTalk: {
+          q: '「來來來，阿姨剛泡好的滾燙黑咖啡，快趁熱喝一口！」',
+          options: [
+            { text: '「先輕輕吹涼，再小口啜飲並稱讚好香」', ok: true, hint: true },
+            { text: '「直接連同紙杯一起吞下去補充纖維」', ok: false },
+            { text: '「謝謝阿姨，我剛喝過水先拿著！」', ok: true }
+          ]
+        }
+      },
+      {
+        id: 'postman', name: '郵差阿明', role: '全鎮快遞與八卦傳遞者', faction: 'gossip', avatar: '📮',
+        coatHex: 0x15803d, hatType: 'cap',
+        home: { x: 670, y: 1000 }, patrol: [{ x: 670, y: 1000 }, { x: 670, y: 430 }, { x: 1500, y: 430 }, { x: 2335, y: 430 }, { x: 2335, y: 1575 }, { x: 670, y: 1575 }],
+        surface: '「掛號信來囉！今天跑遍整個鎮子快累翻了。」',
+        thought: '「全鎮每戶的信箱我都摸過，知道哪裡有沒上鎖的後門！」',
+        isGossipHub: true
+      },
+      {
+        id: 'reporter', name: '記者小蘇', role: '獨立調查記者', faction: 'citizen', avatar: '📸',
+        coatHex: 0x7c3aed, hatType: 'none',
+        home: { x: 1880, y: 360 }, patrol: [{ x: 1880, y: 360 }, { x: 1500, y: 710 }, { x: 1180, y: 710 }],
+        surface: '「我在寫一篇關於小鎮奇異現象的專題報導。」',
+        thought: '「只要讓我拍到外星人或兩個長一樣的人，頭條就是我的了！」',
+        smallTalk: {
+          q: '「請問你對昨晚鎮上天空出現的藍光有什麼看法？」',
+          options: [
+            { text: '「應該是高壓電塔跳電產生的電弧吧。」', ok: true, hint: true },
+            { text: '「那是我們母艦的曲速引擎冷卻光！」', ok: false },
+            { text: '「我昨晚睡很熟，完全沒看到。」', ok: true }
+          ]
+        }
+      },
+      {
+        id: 'barista', name: '咖啡店員小琳', role: '廣場咖啡攤', faction: 'citizen', avatar: '☕',
+        coatHex: 0x78350f, hatType: 'bun',
+        home: { x: 1620, y: 1120 }, patrol: [{ x: 1620, y: 1120 }, { x: 1460, y: 1210 }, { x: 1710, y: 920 }],
+        surface: '「今天要來杯拿鐵還是美式？」',
+        thought: '「剛剛有個穿西裝的看起來超緊張，該不會是逃犯吧...」'
+      },
+      {
+        id: 'teacher', name: '退休陳老師', role: '鎮上耆老', faction: 'citizen', avatar: '👓',
+        coatHex: 0x64748b, hatType: 'none',
+        home: { x: 520, y: 980 }, patrol: [{ x: 520, y: 980 }, { x: 200, y: 980 }, { x: 670, y: 1320 }],
+        surface: '「年輕人走路別太急，多看看風景。」',
+        thought: '「這鎮上每個人我都認識，有誰長得不一樣我一眼就看出來。」'
+      },
+      {
+        id: 'driver', name: '夜班司機老王', role: '貨車司機', faction: 'citizen', avatar: '🚚',
+        coatHex: 0x334155, hatType: 'cap',
+        home: { x: 1500, y: 1580 }, patrol: [{ x: 1500, y: 1580 }, { x: 1500, y: 1290 }, { x: 1860, y: 1630 }],
+        surface: '「半夜開車最怕突然竄出什麼怪東西。」',
+        thought: '「剛在發電站附近收音機突然全是雜訊，真毛骨悚然...」'
+      }
+    ];
+
+    // 地下收容實驗室配置
+    const LAB_CONFIG = {
+      width: 1100,
+      height: 680,
+      cellRect: { x: 120, y: 200, w: 230, h: 260 },
+      exitRect: { x: 940, y: 260, w: 100, h: 150 },
+      consolePos: { x: 235, y: 245 }
+    };
+
+    // ==================== 2.5 程序化 PBR 寫實貼圖與環境反射產生器 ====================
+    const TextureGen = {
+      cache: {},
+
+      createCanvas(w, h) {
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        return c;
+      },
+
+      /**
+       * 生成潮濕瀝青路面貼圖（含顆粒、輪胎印與水窪粗糙度反光圖）
+       */
+      getWetAsphalt() {
+        if (this.cache.asphalt) return this.cache.asphalt;
+        const size = 512;
+        const colC = this.createCanvas(size, size);
+        const colCtx = colC.getContext('2d');
+        const roughC = this.createCanvas(size, size);
+        const roughCtx = roughC.getContext('2d');
+
+        // 瀝青底色與啞光粗糙度底層
+        colCtx.fillStyle = '#252a32';
+        colCtx.fillRect(0, 0, size, size);
+        roughCtx.fillStyle = '#dcdcdc';
+        roughCtx.fillRect(0, 0, size, size);
+
+        // 細礫石雜訊顆粒
+        for (let i = 0; i < 16000; i++) {
+          const x = Math.random() * size;
+          const y = Math.random() * size;
+          const v = 28 + Math.floor(Math.random() * 28);
+          colCtx.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
+          colCtx.fillRect(x, y, 2, 2);
+          const rv = 180 + Math.floor(Math.random() * 65);
+          roughCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+          roughCtx.fillRect(x, y, 2, 2);
+        }
+
+        // 微裂縫與輪胎磨痕
+        colCtx.strokeStyle = 'rgba(12, 15, 20, 0.45)';
+        colCtx.lineWidth = 1.2;
+        for (let i = 0; i < 18; i++) {
+          let cx = Math.random() * size, cy = Math.random() * size;
+          colCtx.beginPath();
+          colCtx.moveTo(cx, cy);
+          for (let s = 0; s < 6; s++) {
+            cx += (Math.random() - 0.5) * 45;
+            cy += (Math.random() - 0.5) * 45;
+            colCtx.lineTo(cx, cy);
+          }
+          colCtx.stroke();
+        }
+
+        // 潮濕水窪（色彩略深，粗糙度極低 → 形成真實雨夜路燈鏡面反光）
+        for (let i = 0; i < 14; i++) {
+          const px = Math.random() * size;
+          const py = Math.random() * size;
+          const rad = 28 + Math.random() * 68;
+          const gCol = colCtx.createRadialGradient(px, py, rad * 0.15, px, py, rad);
+          gCol.addColorStop(0, 'rgba(14, 18, 25, 0.55)');
+          gCol.addColorStop(1, 'rgba(14, 18, 25, 0)');
+          colCtx.fillStyle = gCol;
+          colCtx.beginPath();
+          colCtx.arc(px, py, rad, 0, Math.PI * 2);
+          colCtx.fill();
+
+          const gR = roughCtx.createRadialGradient(px, py, rad * 0.2, px, py, rad);
+          gR.addColorStop(0, 'rgba(22, 22, 22, 0.96)');
+          gR.addColorStop(0.65, 'rgba(55, 55, 55, 0.7)');
+          gR.addColorStop(1, 'rgba(220, 220, 220, 0)');
+          roughCtx.fillStyle = gR;
+          roughCtx.beginPath();
+          roughCtx.arc(px, py, rad, 0, Math.PI * 2);
+          roughCtx.fill();
+        }
+
+        const map = new THREE.CanvasTexture(colC);
+        map.wrapS = map.wrapT = THREE.RepeatWrapping;
+        map.encoding = THREE.sRGBEncoding;
+        const roughnessMap = new THREE.CanvasTexture(roughC);
+        roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
+        this.cache.asphalt = { map, roughnessMap };
+        return this.cache.asphalt;
+      },
+
+      /**
+       * 生成自然草地與泥土層次貼圖
+       */
+      getGrass() {
+        if (this.cache.grass) return this.cache.grass;
+        const size = 512;
+        const c = this.createCanvas(size, size);
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#1b2b22';
+        ctx.fillRect(0, 0, size, size);
+
+        // 泥土與深淺草叢斑塊
+        for (let i = 0; i < 120; i++) {
+          const x = Math.random() * size, y = Math.random() * size;
+          const r = 18 + Math.random() * 55;
+          const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+          g.addColorStop(0, i % 3 === 0 ? 'rgba(34, 54, 38, 0.45)' : 'rgba(20, 32, 24, 0.4)');
+          g.addColorStop(1, 'rgba(20, 32, 24, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 草葉細紋
+        for (let i = 0; i < 9000; i++) {
+          const x = Math.random() * size, y = Math.random() * size;
+          const gVal = 40 + Math.floor(Math.random() * 36);
+          ctx.fillStyle = `rgb(${Math.floor(gVal * 0.55)}, ${gVal}, ${Math.floor(gVal * 0.52)})`;
+          ctx.fillRect(x, y, 1.5, 4);
+        }
+
+        const map = new THREE.CanvasTexture(c);
+        map.wrapS = map.wrapT = THREE.RepeatWrapping;
+        map.repeat.set(16, 12);
+        map.encoding = THREE.sRGBEncoding;
+        this.cache.grass = map;
+        return map;
+      },
+
+      /**
+       * 生成人行道與廣場混凝土石磚貼圖
+       */
+      getSidewalk() {
+        if (this.cache.sidewalk) return this.cache.sidewalk;
+        const size = 256;
+        const c = this.createCanvas(size, size);
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#57606b';
+        ctx.fillRect(0, 0, size, size);
+
+        const tiles = 4;
+        const step = size / tiles;
+        for (let y = 0; y < tiles; y++) {
+          for (let x = 0; x < tiles; x++) {
+            const shade = 78 + Math.floor(Math.random() * 18);
+            ctx.fillStyle = `rgb(${shade},${shade + 4},${shade + 9})`;
+            ctx.fillRect(x * step + 2, y * step + 2, step - 4, step - 4);
+          }
+        }
+        // 風化細點
+        for (let i = 0; i < 3500; i++) {
+          const v = 55 + Math.floor(Math.random() * 45);
+          ctx.fillStyle = `rgba(${v},${v},${v},0.35)`;
+          ctx.fillRect(Math.random() * size, Math.random() * size, 2, 2);
+        }
+
+        const map = new THREE.CanvasTexture(c);
+        map.wrapS = map.wrapT = THREE.RepeatWrapping;
+        map.encoding = THREE.sRGBEncoding;
+        this.cache.sidewalk = map;
+        return map;
+      },
+
+      /**
+       * 生成寫實建築外牆 PBR 貼圖組（磚石/混凝土肌理、深邃玻璃窗框、室內暖光與反光粗糙度）
+       */
+      getBuildingFacade(id, baseHexStr, windowTint = '#ffcf7d') {
+        const key = `facade_${id}`;
+        if (this.cache[key]) return this.cache[key];
+
+        const w = 512, h = 256;
+        const colC = this.createCanvas(w, h);
+        const ctx = colC.getContext('2d');
+        const emiC = this.createCanvas(w, h);
+        const eCtx = emiC.getContext('2d');
+        const roughC = this.createCanvas(w, h);
+        const rCtx = roughC.getContext('2d');
+
+        // 牆面基底與粗糙度
+        ctx.fillStyle = baseHexStr;
+        ctx.fillRect(0, 0, w, h);
+        eCtx.fillStyle = '#000000';
+        eCtx.fillRect(0, 0, w, h);
+        rCtx.fillStyle = '#dadada';
+        rCtx.fillRect(0, 0, w, h);
+
+        // 水平建築樓板線條與磚縫質感
+        ctx.fillStyle = 'rgba(0,0,0,0.16)';
+        for (let y = 0; y < h; y += 16) {
+          ctx.fillRect(0, y, w, 1.5);
+          for (let x = (y % 32 === 0 ? 0 : 16); x < w; x += 32) {
+            ctx.fillRect(x, y, 1, 16);
+          }
+        }
+        // 牆面自然風化髒污漸層（底部潮濕微深）
+        const grime = ctx.createLinearGradient(0, h * 0.55, 0, h);
+        grime.addColorStop(0, 'rgba(0,0,0,0)');
+        grime.addColorStop(1, 'rgba(8,10,14,0.48)');
+        ctx.fillStyle = grime;
+        ctx.fillRect(0, h * 0.55, w, h * 0.45);
+
+        // 樓層裝飾腰線
+        ctx.fillStyle = 'rgba(220,225,232,0.18)';
+        ctx.fillRect(0, h * 0.48, w, 6);
+        ctx.fillRect(0, 0, w, 10);
+
+        // 窗戶陣列（兩層樓，部分亮燈、部分拉上百葉窗）
+        const cols = 6;
+        const rows = 2;
+        const cellW = w / cols;
+        const cellH = h / rows;
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const wx = c * cellW + 18;
+            const wy = r * cellH + 24;
+            const ww = cellW - 36;
+            const wh = cellH - 46;
+
+            // 窗台陰影與深色窗框
+            ctx.fillStyle = '#141921';
+            ctx.fillRect(wx - 4, wy - 4, ww + 8, wh + 8);
+            ctx.fillStyle = '#64748b';
+            ctx.fillRect(wx - 6, wy + wh + 3, ww + 12, 5);
+
+            // 玻璃低粗糙度（具真實反射）
+            rCtx.fillStyle = '#1c1c1c';
+            rCtx.fillRect(wx, wy, ww, wh);
+
+            const lit = ((r * 7 + c * 3 + id.length) % 3) !== 0;
+            if (lit) {
+              const wg = ctx.createLinearGradient(wx, wy, wx, wy + wh);
+              wg.addColorStop(0, '#ffe8b6');
+              wg.addColorStop(1, windowTint);
+              ctx.fillStyle = wg;
+              ctx.fillRect(wx, wy, ww, wh);
+
+              // 室內淡淡剪影與窗簾橫紋
+              ctx.fillStyle = 'rgba(40, 25, 10, 0.25)';
+              ctx.fillRect(wx, wy, ww, wh * 0.28);
+
+              // 發光貼圖
+              eCtx.fillStyle = windowTint;
+              eCtx.fillRect(wx, wy, ww, wh);
+              eCtx.fillStyle = 'rgba(0,0,0,0.3)';
+              eCtx.fillRect(wx, wy, ww, wh * 0.25);
+            } else {
+              // 未開燈的深藍灰反光玻璃
+              const dg = ctx.createLinearGradient(wx, wy, wx + ww, wy + wh);
+              dg.addColorStop(0, '#1e2c3d');
+              dg.addColorStop(1, '#0c131d');
+              ctx.fillStyle = dg;
+              ctx.fillRect(wx, wy, ww, wh);
+            }
+
+            // 十字窗格木/鋁框
+            ctx.fillStyle = '#11161d';
+            ctx.fillRect(wx + ww / 2 - 1.5, wy, 3, wh);
+            ctx.fillRect(wx, wy + wh / 2 - 1.5, ww, 3);
+            eCtx.fillStyle = '#000000';
+            eCtx.fillRect(wx + ww / 2 - 1.5, wy, 3, wh);
+            eCtx.fillRect(wx, wy + wh / 2 - 1.5, ww, 3);
+          }
+        }
+
+        const map = new THREE.CanvasTexture(colC);
+        map.encoding = THREE.sRGBEncoding;
+        const emissiveMap = new THREE.CanvasTexture(emiC);
+        emissiveMap.encoding = THREE.sRGBEncoding;
+        const roughnessMap = new THREE.CanvasTexture(roughC);
+
+        this.cache[key] = { map, emissiveMap, roughnessMap };
+        return this.cache[key];
+      },
+
+      /**
+       * 生成地下收容實驗室無菌金屬地磚貼圖
+       */
+      getLabFloor() {
+        if (this.cache.labFloor) return this.cache.labFloor;
+        const size = 256;
+        const c = this.createCanvas(size, size);
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#242d38';
+        ctx.fillRect(0, 0, size, size);
+        ctx.strokeStyle = '#121821';
+        ctx.lineWidth = 3;
+        for (let i = 0; i <= size; i += 64) {
+          ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, size); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(size, i); ctx.stroke();
+        }
+        // 拉絲金屬質感
+        ctx.fillStyle = 'rgba(255,255,255,0.03)';
+        for (let i = 0; i < 600; i++) {
+          ctx.fillRect(Math.random() * size, Math.random() * size, 16, 1);
+        }
+        const map = new THREE.CanvasTexture(c);
+        map.wrapS = map.wrapT = THREE.RepeatWrapping;
+        map.repeat.set(14, 9);
+        map.encoding = THREE.sRGBEncoding;
+        this.cache.labFloor = map;
+        return map;
+      },
+
+      /**
+       * 建立程序化天空與環境反光貼圖 (PMREM)，讓車漆、玻璃、潮濕地面產生真實反射
+       */
+      createEnvMap(renderer) {
+        try {
+          const pmrem = new THREE.PMREMGenerator(renderer);
+          pmrem.compileEquirectangularShader();
+          const envScene = new THREE.Scene();
+          envScene.background = new THREE.Color(0x162233);
+
+          // 模擬天際與城市暖冷光塊作為反射源
+          const sky = new THREE.Mesh(
+            new THREE.SphereGeometry(20, 16, 12),
+            new THREE.MeshBasicMaterial({ color: 0x263b54, side: THREE.BackSide })
+          );
+          envScene.add(sky);
+
+          const warmLightPanel = new THREE.Mesh(
+            new THREE.PlaneGeometry(14, 6),
+            new THREE.MeshBasicMaterial({ color: 0xffd599, side: THREE.DoubleSide })
+          );
+          warmLightPanel.position.set(10, 7, 8);
+          warmLightPanel.lookAt(0, 0, 0);
+
+          const coolLightPanel = new THREE.Mesh(
+            new THREE.PlaneGeometry(16, 8),
+            new THREE.MeshBasicMaterial({ color: 0x7dd3fc, side: THREE.DoubleSide })
+          );
+          coolLightPanel.position.set(-10, 9, -8);
+          coolLightPanel.lookAt(0, 0, 0);
+
+          envScene.add(warmLightPanel, coolLightPanel);
+          const envRT = pmrem.fromScene(envScene, 0.04);
+          pmrem.dispose();
+          return envRT.texture;
+        } catch (e) {
+          return null;
+        }
+      }
+    };
+
+    // ==================== 3. 程序化 3D 模型工廠（寫實比例與細節） ====================
+    const ModelFactory = {
+      /**
+       * 建立較寫實比例的 3D 角色模型（含大衣、領口、擺動雙臂、長褲鞋履與頭飾）
+       */
+      createHumanMesh(coatHex = 0x334155, accentHex = 0x5eead4, hatType = 'none') {
+        const group = new THREE.Group();
+
+        const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1a202c, roughness: 0.85 });
+        const shoeMat = new THREE.MeshStandardMaterial({ color: 0x0b0f14, roughness: 0.5, metalness: 0.15 });
+
+        // 左右腿（含鞋履，轉軸在髖部）
+        const buildLeg = (xOff) => {
+          const pivot = new THREE.Group();
+          pivot.position.set(xOff, 0.82, 0);
+          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.11, 0.78, 10), pantsMat);
+          leg.position.y = -0.39;
+          leg.castShadow = true;
+          const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.12, 0.34), shoeMat);
+          shoe.position.set(0, -0.76, 0.06);
+          shoe.castShadow = true;
+          pivot.add(leg, shoe);
+          return pivot;
+        };
+        const leftLeg = buildLeg(-0.17);
+        const rightLeg = buildLeg(0.17);
+        group.add(leftLeg, rightLeg);
+
+        // 風衣/西裝軀幹
+        const bodyMat = new THREE.MeshStandardMaterial({ color: coatHex, roughness: 0.72, metalness: 0.06 });
+        const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.92, 12), bodyMat);
+        torso.position.y = 1.26;
+        torso.scale.set(1.15, 1, 0.78);
+        torso.castShadow = true;
+        torso.receiveShadow = true;
+        group.add(torso);
+
+        // 雙肩
+        const shoulders = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.22, 0.38), bodyMat);
+        shoulders.position.y = 1.62;
+        shoulders.castShadow = true;
+        group.add(shoulders);
+
+        // 左右臂（轉軸在肩部，步行自然前後擺動）
+        const skinMat = new THREE.MeshStandardMaterial({ color: 0xe6bca0, roughness: 0.65 });
+        const buildArm = (xOff) => {
+          const pivot = new THREE.Group();
+          pivot.position.set(xOff, 1.62, 0);
+          const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.09, 0.68, 10), bodyMat);
+          sleeve.position.y = -0.34;
+          sleeve.castShadow = true;
+          const hand = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), skinMat);
+          hand.position.y = -0.7;
+          pivot.add(sleeve, hand);
+          return pivot;
+        };
+        const leftArm = buildArm(-0.46);
+        const rightArm = buildArm(0.46);
+        group.add(leftArm, rightArm);
+
+        // 派系微光領巾/識別證
+        const badgeMat = new THREE.MeshStandardMaterial({
+          color: accentHex, emissive: accentHex, emissiveIntensity: 0.45, roughness: 0.4
+        });
+        const collar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.34, 0.06), badgeMat);
+        collar.position.set(0, 1.48, 0.28);
+        group.add(collar);
+
+        // 脖子與頭部
+        const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.18, 10), skinMat);
+        neck.position.y = 1.78;
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 14), skinMat);
+        head.position.y = 2.04;
+        head.scale.set(0.95, 1.08, 0.98);
+        head.castShadow = true;
+        group.add(neck, head);
+
+        // 頭髮基底
+        const hairMat = new THREE.MeshStandardMaterial({ color: 0x1e1916, roughness: 0.85 });
+        const hair = new THREE.Mesh(new THREE.SphereGeometry(0.295, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.54), hairMat);
+        hair.position.set(0, 2.08, -0.02);
+        hair.rotation.x = -0.22;
+        group.add(hair);
+
+        // 五官（眼與鼻影）
+        const eyeMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+        const eyeGeo = new THREE.SphereGeometry(0.036, 8, 8);
+        const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
+        eyeL.position.set(-0.095, 2.06, 0.25);
+        const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
+        eyeR.position.set(0.095, 2.06, 0.25);
+        group.add(eyeL, eyeR);
+
+        // 頭飾容器（方便百變怪動態切換造型）
+        const hatGroup = new THREE.Group();
+        hatGroup.position.y = 2.28;
+        group.add(hatGroup);
+        this.applyHat(hatGroup, hatType, accentHex);
+
+        // 底部極簡派系定位光圈
+        const ringGeo = new THREE.RingGeometry(0.54, 0.64, 28);
+        const ringMat = new THREE.MeshBasicMaterial({ color: accentHex, side: THREE.DoubleSide, transparent: true, opacity: 0.55 });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.04;
+        group.add(ring);
+
+        group.userData = { leftLeg, rightLeg, leftArm, rightArm, torso, bodyMat, collar, badgeMat, hatGroup, ring, ringMat };
+        return group;
+      },
+
+      applyHat(hatGroup, hatType, accentHex) {
+        while (hatGroup.children.length) hatGroup.remove(hatGroup.children[0]);
+        if (hatType === 'tophat') {
+          const m = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.55 });
+          const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.05, 16), m);
+          const top = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.28, 0.42, 16), m);
+          top.position.y = 0.22;
+          hatGroup.add(brim, top);
+        } else if (hatType === 'cap') {
+          const m = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.65 });
+          const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.31, 0.18, 14), m);
+          dome.position.y = 0.04;
+          const visor = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.045, 0.28), m);
+          visor.position.set(0, -0.02, 0.24);
+          hatGroup.add(dome, visor);
+        } else if (hatType === 'helmet') {
+          const m = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.32, metalness: 0.25 });
+          const dome = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), m);
+          dome.position.y = -0.14;
+          hatGroup.add(dome);
+        } else if (hatType === 'visor') {
+          const m = new THREE.MeshStandardMaterial({ color: 0x2dd4bf, emissive: 0x14b8a6, emissiveIntensity: 0.65, metalness: 0.5, roughness: 0.2 });
+          const visor = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.11, 0.16), m);
+          visor.position.set(0, -0.22, 0.25);
+          hatGroup.add(visor);
+        } else if (hatType === 'bun') {
+          const m = new THREE.MeshStandardMaterial({ color: 0x2a1f1d, roughness: 0.85 });
+          const bun = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10), m);
+          bun.position.set(0, 0.05, -0.22);
+          hatGroup.add(bun);
+        } else if (hatType === 'shades') {
+          const m = new THREE.MeshStandardMaterial({ color: 0x020617, metalness: 0.9, roughness: 0.12 });
+          const glass = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.11, 0.12), m);
+          glass.position.set(0, -0.22, 0.27);
+          hatGroup.add(glass);
+        }
+      },
+
+      /**
+       * 建立層次更自然的寫實行道樹
+       */
+      createTree(x, z, scale = 1) {
+        const g = new THREE.Group();
+        const barkMat = new THREE.MeshStandardMaterial({ color: 0x3b2a20, roughness: 0.95 });
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.3, 2.2, 8), barkMat);
+        trunk.position.y = 1.1;
+        trunk.castShadow = true;
+        trunk.receiveShadow = true;
+        g.add(trunk);
+
+        const leafColors = [0x1c3d2d, 0x234c36, 0x163325];
+        const offsets = [
+          [0, 3.1, 0, 1.35],
+          [-0.7, 2.5, 0.5, 0.95],
+          [0.75, 2.6, -0.4, 1.0],
+          [0.15, 2.5, 0.75, 0.88],
+          [-0.35, 3.7, -0.2, 0.85]
+        ];
+        offsets.forEach(([ox, oy, oz, rad], idx) => {
+          const mat = new THREE.MeshStandardMaterial({ color: leafColors[idx % leafColors.length], roughness: 0.88 });
+          const foliage = new THREE.Mesh(new THREE.IcosahedronGeometry(rad, 1), mat);
+          foliage.position.set(ox, oy, oz);
+          foliage.scale.set(1.05, 0.82, 1.05);
+          foliage.castShadow = true;
+          foliage.receiveShadow = true;
+          g.add(foliage);
+        });
+
+        g.position.set(x, 0, z);
+        g.scale.setScalar(scale);
+        return g;
+      },
+
+      /**
+       * 建立帶反光車漆與車燈的寫實路邊停放車輛
+       */
+      createCar(x, z, rotY = 0, paintHex = 0x334155, isPolice = false) {
+        const g = new THREE.Group();
+        const paintMat = new THREE.MeshStandardMaterial({
+          color: paintHex, roughness: 0.22, metalness: 0.65, envMapIntensity: 1.4
+        });
+        const glassMat = new THREE.MeshStandardMaterial({
+          color: 0x0f172a, roughness: 0.08, metalness: 0.85, envMapIntensity: 1.6
+        });
+        const tireMat = new THREE.MeshStandardMaterial({ color: 0x14171c, roughness: 0.9 });
+
+        // 車身底座
+        const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.72, 4.4), paintMat);
+        chassis.position.y = 0.64;
+        chassis.castShadow = true;
+        chassis.receiveShadow = true;
+        g.add(chassis);
+
+        // 車頂座艙
+        const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.66, 2.35), isPolice ? new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25, metalness: 0.4 }) : paintMat);
+        cabin.position.set(0, 1.28, -0.15);
+        cabin.castShadow = true;
+        g.add(cabin);
+
+        // 前後擋風與側窗玻璃
+        const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.52, 2.12), glassMat);
+        windshield.position.set(0, 1.28, -0.15);
+        g.add(windshield);
+
+        // 四輪
+        const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.26, 14);
+        wheelGeo.rotateZ(Math.PI / 2);
+        for (const [wx, wz] of [[-1.02, 1.35], [1.02, 1.35], [-1.02, -1.35], [1.02, -1.35]]) {
+          const w = new THREE.Mesh(wheelGeo, tireMat);
+          w.position.set(wx, 0.36, wz);
+          w.castShadow = true;
+          g.add(w);
+        }
+
+        // 車頭燈與尾燈
+        const headMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
+        const tailMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+        for (const lx of [-0.72, 0.72]) {
+          const hl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.16, 0.08), headMat);
+          hl.position.set(lx, 0.72, 2.22);
+          const tl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.08), tailMat);
+          tl.position.set(lx, 0.74, -2.22);
+          g.add(hl, tl);
+        }
+
+        // 警車頂部警示燈條
+        if (isPolice) {
+          const barR = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.16, 0.26), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+          barR.position.set(-0.32, 1.68, -0.15);
+          const barB = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.16, 0.26), new THREE.MeshBasicMaterial({ color: 0x3b82f6 }));
+          barB.position.set(0.32, 1.68, -0.15);
+          g.add(barR, barB);
+        }
+
+        g.position.set(x, 0, z);
+        g.rotation.y = rotY;
+        return g;
+      },
+
+      /**
+       * 建立街道長椅、消防栓等寫實環境細節
+       */
+      createBench(x, z, rotY = 0) {
+        const g = new THREE.Group();
+        const wood = new THREE.MeshStandardMaterial({ color: 0x6b442a, roughness: 0.85 });
+        const iron = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, roughness: 0.4 });
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.1, 0.55), wood);
+        seat.position.y = 0.52;
+        seat.castShadow = true;
+        const back = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.45, 0.08), wood);
+        back.position.set(0, 0.82, -0.24);
+        back.rotation.x = -0.15;
+        back.castShadow = true;
+        for (const lx of [-0.78, 0.78]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.52, 0.5), iron);
+          leg.position.set(lx, 0.26, 0);
+          g.add(leg);
+        }
+        g.add(seat, back);
+        g.position.set(x, 0, z);
+        g.rotation.y = rotY;
+        return g;
+      },
+
+      /**
+       * 建立發光外星真身 3D 模型（含懸浮軌道環與紫光點光源）
+       */
+      createAlienMesh() {
+        const g = new THREE.Group();
+        const bodyMat = new THREE.MeshStandardMaterial({
+          color: 0x7e22ce, emissive: 0x9333ea, emissiveIntensity: 0.75, roughness: 0.25, metalness: 0.4
+        });
+        const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 1), bodyMat);
+        core.position.y = 1.35;
+        core.scale.set(0.85, 1.35, 0.85);
+        core.castShadow = true;
+
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 12), bodyMat);
+        head.position.y = 2.1;
+        head.scale.set(0.9, 1.15, 1.0);
+        head.castShadow = true;
+
+        const eyeMat = new THREE.MeshBasicMaterial({ color: 0x5eead4 });
+        const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), eyeMat);
+        eyeL.position.set(-0.13, 2.12, 0.31);
+        const eyeR = eyeL.clone();
+        eyeR.position.x = 0.13;
+
+        const orbitRing = new THREE.Mesh(
+          new THREE.TorusGeometry(0.85, 0.055, 10, 28),
+          new THREE.MeshBasicMaterial({ color: 0xd8b4fe, transparent: true, opacity: 0.85 })
+        );
+        orbitRing.rotation.x = Math.PI / 2.4;
+        orbitRing.position.y = 1.25;
+
+        const glow = new THREE.PointLight(0xa855f7, 1.35, 10);
+        glow.position.y = 1.5;
+
+        g.add(core, head, eyeL, eyeR, orbitRing, glow);
+        g.userData = { orbitRing };
+        return g;
+      },
+
+      /**
+       * 建立擬態物件 3D 模型（小鎮：盆栽 / 實驗室：金屬推車）
+       */
+      createPropMesh(isLab = false) {
+        const g = new THREE.Group();
+        if (isLab) {
+          const metal = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.75, roughness: 0.28 });
+          const shelf1 = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.08, 0.75), metal);
+          shelf1.position.y = 0.35;
+          const shelf2 = shelf1.clone();
+          shelf2.position.y = 1.05;
+          shelf1.castShadow = shelf2.castShadow = true;
+          for (const [px, pz] of [[-0.5, -0.3], [0.5, -0.3], [-0.5, 0.3], [0.5, 0.3]]) {
+            const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.05, 8), metal);
+            leg.position.set(px, 0.55, pz);
+            g.add(leg);
+          }
+          const vial = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.1, 0.1, 0.32, 10),
+            new THREE.MeshStandardMaterial({ color: 0x2dd4bf, emissive: 0x14b8a6, emissiveIntensity: 0.7 })
+          );
+          vial.position.set(0.15, 1.25, 0);
+          g.add(shelf1, shelf2, vial);
+        } else {
+          const pot = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.45, 0.32, 0.62, 12),
+            new THREE.MeshStandardMaterial({ color: 0x9a4d2c, roughness: 0.85 })
+          );
+          pot.position.y = 0.31;
+          pot.castShadow = true;
+          const leafMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.75 });
+          const bush1 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.52, 1), leafMat);
+          bush1.position.y = 0.92;
+          bush1.castShadow = true;
+          const bush2 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.36, 1), leafMat);
+          bush2.position.set(0.24, 1.18, 0.14);
+          g.add(pot, bush1, bush2);
+        }
+        return g;
+      }
+    };
+
+    // ==================== 4. 3D 主遊戲引擎 ====================
+    class GameEngine3D {
+      constructor() {
+        this.canvas = document.getElementById('gameCanvas');
+        this.labelsLayer = document.getElementById('worldLabels');
+        this.minimapCanvas = document.getElementById('minimapCanvas');
+        this.minimapCtx = this.minimapCanvas ? this.minimapCanvas.getContext('2d') : null;
+
+        // Three.js 核心物件（啟用電影級 ACES 色調映射與真實反射）
+        this.scene = new THREE.Scene();
+        this.scene.background = new THREE.Color(0x111a28);
+        this.scene.fog = new THREE.FogExp2(0x111a28, 0.013);
+
+        this.viewW = window.innerWidth;
+        this.viewH = window.innerHeight;
+        this.camera = new THREE.PerspectiveCamera(45, this.viewW / this.viewH, 0.4, 340);
+
+        this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = 1.15;
+        this.renderer.outputEncoding = THREE.sRGBEncoding;
+
+        // 程序化環境反光貼圖（讓濕地面、車漆、窗戶玻璃有真實環境反射）
+        const envTex = TextureGen.createEnvMap(this.renderer);
+        if (envTex) this.scene.environment = envTex;
+
+        // 射線點擊尋路
+        this.raycaster = new THREE.Raycaster();
+        this.groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+        // 3D 攝影機設定：預設開啟更有臨場感的「電影越肩寫實視角」，可按 V 切換戰術俯瞰
+        this.cameraPreset = 'cinematic'; // 'cinematic' | 'tactical'
+        this.camYaw = 0.0;
+        this.camPitch = 0.36;
+        this.camDist = 13.5;
+        this.camLookAt = new THREE.Vector3(34, 1.5, 27);
+        this.isDragging = false;
+        this.dragMoved = false;
+        this.lastPointer = { x: 0, y: 0 };
+
+        // 寫實細雨系統
+        this.rainEnabled = true;
+        this.rainLines = null;
+        this.rainCount = 460;
+
+        // 場景容器群組
+        this.worldGroup = new THREE.Group();
+        this.entityGroup = new THREE.Group();
+        this.fxGroup = new THREE.Group();
+        this.scene.add(this.worldGroup, this.entityGroup, this.fxGroup);
+
+        // 動態光源參照
+        this.hemiLight = null;
+        this.dirLight = null;
+        this.streetLampLights = [];
+        this.streetLampCones = [];
+        this.buildingFacadeMats = [];
+        this.policeBeacon = null;
+        this.fountainParticles = [];
+        this.stationBeacons = [];
+        this.labDoorBars = null;
+        this.labDoorMat = null;
+        this.skyDome = null;
+
+        // 遊戲核心狀態與雙指標
+        this.mode = 'town';
+        this.running = false;
+        this.paused = true;
+        this.day = 1;
+        this.time = 0.28;
+        this.dayLengthSec = 110;
+        this.alert = 12;
+        this.tech = 5;
+        this.energy = 100;
+        this.blackmailScore = 0;
+        this.escapedLabCount = 0;
+        this.mindVision = false;
+
+        // 情報拼圖與離線權重 AI 狀態
+        this.secrets = new Set();
+        this.probedNpcs = new Set();
+        this.sharedTechs = new Set();
+        this.usedBlackmails = new Set();
+        this.habits = { nightSabotage: 0, deepSocial: 0, panic: 0, techFlood: 0 };
+        this.countermeasures = new Set();
+
+        // 玩家實體與 3D 模型容器
+        this.player = {
+          x: 1360,
+          y: 1080,
+          facing: 0,
+          walkPhase: 0,
+          speed: 205,
+          radius: 16,
+          moveTarget: null,
+          form: 'human',
+          disguiseId: null,
+          disguiseName: '外地旅人（初始偽裝）',
+          disguiseAvatar: '🕵️',
+          disguiseFaction: 'citizen',
+          propIcon: '🪴',
+          group: new THREE.Group(),
+          humanMesh: null,
+          alienMesh: null,
+          propMesh: null,
+          mindRing: null
+        };
+
+        this.npcs = [];
+        this.labNpcs = [];
+        this.labState = { doorOpen: false, playedDumb: false, internRecruited: false, guardReduced: false };
+
+        // 視覺特效陣列
+        this.residues = [];
+        this.rumorWaves = [];
+        this.scanWaves = [];
+        this.floatTexts = [];
+        this.searchlights = [];
+        this.moveMarker = null;
+        this.selectRing = null;
+
+        // 輸入狀態
+        this.keys = {};
+        this.nearestNpc = null;
+        this.nearestStation = null;
+        this.lastTime = 0;
+        this.smallTalkCooldown = 0;
+        this.doppelgangerActive = false;
+
+        this.setupLights();
+        this.setupRainSystem3D();
+        this.setupPlayer3D();
+        this.setupSharedMarkers();
+        this.initBindings();
+        this.resize();
+        this.resetGame('town', false);
+      }
+
+      // ---------- 寫實大氣與陰影光源 ----------
+      setupLights() {
+        this.hemiLight = new THREE.HemisphereLight(0x9fb8d4, 0x1e242b, 0.72);
+        this.scene.add(this.hemiLight);
+
+        this.dirLight = new THREE.DirectionalLight(0xfff1dc, 1.15);
+        this.dirLight.position.set(55, 48, 35);
+        this.dirLight.castShadow = true;
+        this.dirLight.shadow.mapSize.width = 2048;
+        this.dirLight.shadow.mapSize.height = 2048;
+        this.dirLight.shadow.camera.near = 5;
+        this.dirLight.shadow.camera.far = 140;
+        const d = 46;
+        this.dirLight.shadow.camera.left = -d;
+        this.dirLight.shadow.camera.right = d;
+        this.dirLight.shadow.camera.top = d;
+        this.dirLight.shadow.camera.bottom = -d;
+        this.dirLight.shadow.bias = -0.0005;
+        this.scene.add(this.dirLight);
+        this.scene.add(this.dirLight.target);
+
+        // 遠景大氣天空穹頂
+        const skyGeo = new THREE.SphereGeometry(210, 24, 16);
+        const skyMat = new THREE.MeshBasicMaterial({ color: 0x162436, side: THREE.BackSide, fog: false });
+        this.skyDome = new THREE.Mesh(skyGeo, skyMat);
+        this.scene.add(this.skyDome);
+      }
+
+      // ---------- 3D 寫實細雨粒子系統 ----------
+      setupRainSystem3D() {
+        const positions = new Float32Array(this.rainCount * 6);
+        for (let i = 0; i < this.rainCount; i++) {
+          const rx = (Math.random() - 0.5) * 44;
+          const ry = Math.random() * 20;
+          const rz = (Math.random() - 0.5) * 44;
+          positions[i * 6] = rx;
+          positions[i * 6 + 1] = ry;
+          positions[i * 6 + 2] = rz;
+          positions[i * 6 + 3] = rx - 0.12;
+          positions[i * 6 + 4] = ry - 0.95;
+          positions[i * 6 + 5] = rz;
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        const mat = new THREE.LineBasicMaterial({ color: 0xbcd4e6, transparent: true, opacity: 0.28 });
+        this.rainLines = new THREE.LineSegments(geo, mat);
+        this.rainLines.frustumCulled = false;
+        this.scene.add(this.rainLines);
+      }
+
+      clearGroup(group) {
+        while (group.children.length > 0) {
+          group.remove(group.children[0]);
+        }
+      }
+
+      // ---------- 玩家 3D 模型與共用地面光環 ----------
+      setupPlayer3D() {
+        this.player.humanMesh = ModelFactory.createHumanMesh(0x0f766e, 0x5eead4, 'none');
+        this.player.alienMesh = ModelFactory.createAlienMesh();
+        this.player.propMesh = ModelFactory.createPropMesh(false);
+
+        const mindGeo = new THREE.RingGeometry(13.2, 13.75, 48);
+        const mindMat = new THREE.MeshBasicMaterial({
+          color: 0x2dd4bf, side: THREE.DoubleSide, transparent: true, opacity: 0.42
+        });
+        this.player.mindRing = new THREE.Mesh(mindGeo, mindMat);
+        this.player.mindRing.rotation.x = -Math.PI / 2;
+        this.player.mindRing.position.y = 0.08;
+        this.player.mindRing.visible = false;
+
+        this.player.group.add(
+          this.player.humanMesh,
+          this.player.alienMesh,
+          this.player.propMesh,
+          this.player.mindRing
+        );
+        this.scene.add(this.player.group);
+        this.syncPlayerFormVisibility();
+      }
+
+      setupSharedMarkers() {
+        this.moveMarker = new THREE.Mesh(
+          new THREE.RingGeometry(0.35, 0.58, 24),
+          new THREE.MeshBasicMaterial({ color: 0x5eead4, side: THREE.DoubleSide, transparent: true, opacity: 0.8 })
+        );
+        this.moveMarker.rotation.x = -Math.PI / 2;
+        this.moveMarker.visible = false;
+        this.scene.add(this.moveMarker);
+
+        this.selectRing = new THREE.Mesh(
+          new THREE.RingGeometry(0.75, 0.96, 28),
+          new THREE.MeshBasicMaterial({ color: 0xfbbf24, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+        );
+        this.selectRing.rotation.x = -Math.PI / 2;
+        this.selectRing.visible = false;
+        this.scene.add(this.selectRing);
+      }
+
+      // ---------- 建置寫實 PBR 3D 迷霧小鎮 ----------
+      buildTownWorld3D() {
+        this.clearGroup(this.worldGroup);
+        this.streetLampLights = [];
+        this.streetLampCones = [];
+        this.buildingFacadeMats = [];
+        this.fountainParticles = [];
+        this.stationBeacons = [];
+        this.policeBeacon = null;
+
+        const w = to3DX(WORLD_W); // 150
+        const h = to3DZ(WORLD_H); // 100
+
+        // 自然草地基底
+        const grassMap = TextureGen.getGrass();
+        grassMap.repeat.set(28, 20);
+        const ground = new THREE.Mesh(
+          new THREE.PlaneGeometry(w + 80, h + 80),
+          new THREE.MeshStandardMaterial({ map: grassMap, roughness: 0.95, metalness: 0.0 })
+        );
+        ground.rotation.x = -Math.PI / 2;
+        ground.position.set(w / 2, 0, h / 2);
+        ground.receiveShadow = true;
+        this.worldGroup.add(ground);
+
+        // 潮濕反光瀝青道路網 + 混凝土路緣人行道
+        const asphalt = TextureGen.getWetAsphalt();
+        const sidewalkTex = TextureGen.getSidewalk();
+
+        const addRoad = (x, y, rw, rh) => {
+          const bw = to3DX(rw), bd = to3DZ(rh);
+          const cx = to3DX(x + rw / 2), cz = to3DZ(y + rh / 2);
+
+          // 略寬的人行道邊緣
+          const swMap = sidewalkTex.clone();
+          swMap.needsUpdate = true;
+          swMap.repeat.set(Math.max(1, bw / 4), Math.max(1, bd / 4));
+          const curb = new THREE.Mesh(
+            new THREE.BoxGeometry(bw + 1.4, 0.14, bd + 1.4),
+            new THREE.MeshStandardMaterial({ map: swMap, roughness: 0.85 })
+          );
+          curb.position.set(cx, 0.04, cz);
+          curb.receiveShadow = true;
+          this.worldGroup.add(curb);
+
+          // 潮濕瀝青路面（含水窪鏡面反光）
+          const rMap = asphalt.map.clone();
+          const rRough = asphalt.roughnessMap.clone();
+          rMap.needsUpdate = rRough.needsUpdate = true;
+          rMap.repeat.set(Math.max(1, bw / 8), Math.max(1, bd / 8));
+          rRough.repeat.set(Math.max(1, bw / 8), Math.max(1, bd / 8));
+          const roadMat = new THREE.MeshStandardMaterial({
+            map: rMap, roughnessMap: rRough, roughness: 1.0, metalness: 0.22, envMapIntensity: 1.45
+          });
+          const m = new THREE.Mesh(new THREE.BoxGeometry(bw, 0.08, bd), roadMat);
+          m.position.set(cx, 0.08, cz);
+          m.receiveShadow = true;
+          this.worldGroup.add(m);
+        };
+        // 主幹道（東西向與南北向大道，繞行中心廣場圓環）
+        addRoad(0, 945, 1180, 110);
+        addRoad(1820, 945, 1180, 110);
+        addRoad(1445, 0, 110, 720);
+        addRoad(1445, 1280, 110, 720);
+        // 中心廣場環道
+        addRoad(1140, 680, 720, 80);
+        addRoad(1140, 1240, 720, 80);
+        addRoad(1140, 680, 80, 640);
+        addRoad(1780, 680, 80, 640);
+        // 外環棋盤街區道路
+        addRoad(110, 390, 2780, 75);
+        addRoad(110, 1535, 2780, 75);
+        addRoad(630, 110, 75, 1780);
+        addRoad(2295, 110, 75, 1780);
+
+        // 道路黃虛線與重要路口斑馬線
+        const yellowLineMat = new THREE.MeshStandardMaterial({ color: 0xd9a036, roughness: 0.7 });
+        const whiteLineMat = new THREE.MeshStandardMaterial({ color: 0xdbe2ea, roughness: 0.7 });
+        for (let dx = 60; dx < WORLD_W - 60; dx += 95) {
+          if (dx > 1100 && dx < 1900) continue;
+          if ((dx > 600 && dx < 740) || (dx > 2260 && dx < 2400)) continue;
+          const d = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.02, 0.16), yellowLineMat);
+          d.position.set(to3DX(dx), 0.13, to3DZ(1000));
+          this.worldGroup.add(d);
+        }
+        for (let dy = 60; dy < WORLD_H - 60; dy += 95) {
+          if (dy > 640 && dy < 1360) continue;
+          if ((dy > 360 && dy < 500) || (dy > 1500 && dy < 1640)) continue;
+          const d = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.02, 1.9), yellowLineMat);
+          d.position.set(to3DX(1500), 0.13, to3DZ(dy));
+          this.worldGroup.add(d);
+        }
+        // 廣場四向入口斑馬線
+        for (let s = -1.8; s <= 1.8; s += 0.72) {
+          const zW = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.02, 0.34), whiteLineMat);
+          zW.position.set(to3DX(1120), 0.13, to3DZ(1000) + s);
+          const zE = zW.clone();
+          zE.position.x = to3DX(1880);
+          this.worldGroup.add(zW, zE);
+        }
+
+        // 建築物外牆色系與寫實 PBR 構造
+        const facadeStyles = {
+          hall:        { wall: '#545b64', win: '#ffd28a' },
+          clinic:      { wall: '#64707d', win: '#e0f2fe' },
+          apt_north:   { wall: '#5c5552', win: '#fde68a' },
+          police:      { wall: '#3e4a59', win: '#a5f3fc' },
+          west_houses: { wall: '#665248', win: '#fed7aa' },
+          east_shops:  { wall: '#465461', win: '#99f6e4' },
+          bar:         { wall: '#634340', win: '#ffae52' },
+          grocery:     { wall: '#6b534b', win: '#ffe4b5' },
+          garage:      { wall: '#454c54', win: '#cbd5e1' },
+          power:       { wall: '#384b4d', win: '#5eead4' }
+        };
+
+        for (const b of TOWN_BUILDINGS) {
+          const bw = to3DX(b.w), bd = to3DZ(b.h);
+          const cx = to3DX(b.x + b.w / 2), cz = to3DZ(b.y + b.h / 2);
+
+          if (b.isPlaza) {
+            // 寫實石磚噴水廣場
+            const plazaTex = sidewalkTex.clone();
+            plazaTex.needsUpdate = true;
+            plazaTex.repeat.set(bw / 2.2, bd / 2.2);
+            const slab = new THREE.Mesh(
+              new THREE.BoxGeometry(bw, 0.22, bd),
+              new THREE.MeshStandardMaterial({ map: plazaTex, roughness: 0.72, metalness: 0.1 })
+            );
+            slab.position.set(cx, 0.11, cz);
+            slab.receiveShadow = true;
+            this.worldGroup.add(slab);
+
+            // 石材噴水池與鏡面水波
+            const stoneMat = new THREE.MeshStandardMaterial({ color: 0x646e78, roughness: 0.78 });
+            const basin = new THREE.Mesh(new THREE.CylinderGeometry(2.15, 2.35, 0.7, 24), stoneMat);
+            basin.position.set(cx, 0.48, cz);
+            basin.castShadow = true;
+            basin.receiveShadow = true;
+            const water = new THREE.Mesh(
+              new THREE.CylinderGeometry(1.9, 1.9, 0.58, 24),
+              new THREE.MeshStandardMaterial({ color: 0x164e63, roughness: 0.08, metalness: 0.6, envMapIntensity: 1.8 })
+            );
+            water.position.set(cx, 0.56, cz);
+            const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.56, 1.9, 14), stoneMat);
+            spire.position.set(cx, 1.2, cz);
+            spire.castShadow = true;
+            this.worldGroup.add(basin, water, spire);
+
+            // 廣場四周長椅
+            this.worldGroup.add(ModelFactory.createBench(cx - 4.4, cz - 3.6, 0));
+            this.worldGroup.add(ModelFactory.createBench(cx + 4.4, cz - 3.6, 0));
+            this.worldGroup.add(ModelFactory.createBench(cx - 4.4, cz + 3.6, Math.PI));
+            this.worldGroup.add(ModelFactory.createBench(cx + 4.4, cz + 3.6, Math.PI));
+
+            const pMat = new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.8 });
+            for (let i = 0; i < 14; i++) {
+              const drop = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 6), pMat);
+              this.worldGroup.add(drop);
+              this.fountainParticles.push({
+                mesh: drop, cx, cz,
+                angle: (i / 14) * Math.PI * 2,
+                phase: Math.random() * Math.PI * 2
+              });
+            }
+          } else {
+            // 建築周圍人行道基座
+            const baseTex = sidewalkTex.clone();
+            baseTex.needsUpdate = true;
+            baseTex.repeat.set(bw / 2.5, bd / 2.5);
+            const plinth = new THREE.Mesh(
+              new THREE.BoxGeometry(bw + 1.8, 0.24, bd + 1.8),
+              new THREE.MeshStandardMaterial({ map: baseTex, roughness: 0.85 })
+            );
+            plinth.position.set(cx, 0.12, cz);
+            plinth.receiveShadow = true;
+            this.worldGroup.add(plinth);
+
+            // 寫實磚石與發光玻璃外牆（六面體依面套用立面與屋頂）
+            const st = facadeStyles[b.id] || { wall: '#4b5563', win: '#ffd28a' };
+            const facade = TextureGen.getBuildingFacade(b.id, st.wall, st.win);
+            const wallMat = new THREE.MeshStandardMaterial({
+              map: facade.map,
+              roughnessMap: facade.roughnessMap,
+              emissive: new THREE.Color(st.win),
+              emissiveMap: facade.emissiveMap,
+              emissiveIntensity: 0.65,
+              roughness: 1.0,
+              metalness: 0.18,
+              envMapIntensity: 1.3
+            });
+            this.buildingFacadeMats.push(wallMat);
+
+            const roofMat = new THREE.MeshStandardMaterial({ color: 0x2a3038, roughness: 0.9 });
+            const body = new THREE.Mesh(
+              new THREE.BoxGeometry(bw, b.height, bd),
+              [wallMat, wallMat, roofMat, roofMat, wallMat, wallMat]
+            );
+            body.position.set(cx, b.height / 2 + 0.24, cz);
+            body.castShadow = true;
+            body.receiveShadow = true;
+            this.worldGroup.add(body);
+
+            // 屋頂女兒牆與冷氣空調主機細節
+            const parapetMat = new THREE.MeshStandardMaterial({ color: 0x3b424d, roughness: 0.85 });
+            const rim = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.35, 0.42, bd + 0.35), parapetMat);
+            rim.position.set(cx, b.height + 0.32, cz);
+            rim.castShadow = true;
+            this.worldGroup.add(rim);
+
+            const hvacMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.55, metalness: 0.4 });
+            const ac1 = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.85, 1.2), hvacMat);
+            ac1.position.set(cx - bw * 0.25, b.height + 0.85, cz - bd * 0.2);
+            ac1.castShadow = true;
+            const ac2 = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.7, 1.1), hvacMat);
+            ac2.position.set(cx + bw * 0.28, b.height + 0.75, cz + bd * 0.15);
+            ac2.castShadow = true;
+            this.worldGroup.add(ac1, ac2);
+
+            // 一樓雨棚與玻璃門廳
+            const awning = new THREE.Mesh(
+              new THREE.BoxGeometry(3.6, 0.18, 1.3),
+              new THREE.MeshStandardMaterial({ color: b.accentHex, roughness: 0.75 })
+            );
+            awning.position.set(cx, 2.35, cz + bd / 2 + 0.65);
+            awning.castShadow = true;
+            const door = new THREE.Mesh(
+              new THREE.BoxGeometry(2.2, 2.1, 0.12),
+              new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.15, metalness: 0.7, emissive: 0xffd28a, emissiveIntensity: 0.35 })
+            );
+            door.position.set(cx, 1.3, cz + bd / 2 + 0.05);
+            this.worldGroup.add(awning, door);
+
+            // 特色屋頂地標
+            if (b.id === 'hall') {
+              const tower = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.2, 3.2), parapetMat);
+              tower.position.set(cx, b.height + 1.9, cz);
+              tower.castShadow = true;
+              const clockFace = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.95, 0.95, 0.1, 20),
+                new THREE.MeshStandardMaterial({ color: 0xfef3c7, emissive: 0xfde68a, emissiveIntensity: 0.55 })
+              );
+              clockFace.rotation.x = Math.PI / 2;
+              clockFace.position.set(cx, b.height + 2.1, cz + 1.62);
+              const spire = new THREE.Mesh(new THREE.ConeGeometry(2.5, 2.4, 4), new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6 }));
+              spire.rotation.y = Math.PI / 4;
+              spire.position.set(cx, b.height + 4.7, cz);
+              this.worldGroup.add(tower, clockFace, spire);
+            } else if (b.id === 'police') {
+              const beaconGroup = new THREE.Group();
+              beaconGroup.position.set(cx, b.height + 0.95, cz);
+              const rLight = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.42, 0.42), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+              rLight.position.x = -0.4;
+              const bLight = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.42, 0.42), new THREE.MeshBasicMaterial({ color: 0x3b82f6 }));
+              bLight.position.x = 0.4;
+              beaconGroup.add(rLight, bLight);
+              this.worldGroup.add(beaconGroup);
+              this.policeBeacon = beaconGroup;
+            } else if (b.id === 'power') {
+              const coilMat = new THREE.MeshStandardMaterial({ color: 0x0f766e, emissive: 0x14b8a6, emissiveIntensity: 0.65, metalness: 0.6, roughness: 0.3 });
+              for (const ox of [-3.6, 3.6]) {
+                const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.85, 3.2, 14), coilMat);
+                cyl.position.set(cx + ox, b.height + 1.8, cz);
+                cyl.castShadow = true;
+                this.worldGroup.add(cyl);
+              }
+            }
+          }
+        }
+
+        // 停放於各大道與街區路邊的寫實車輛（分布全鎮，增添開放街道氛圍）
+        this.worldGroup.add(ModelFactory.createCar(to3DX(520), to3DZ(405), Math.PI / 2, 0x1e293b, false));
+        this.worldGroup.add(ModelFactory.createCar(to3DX(2520), to3DZ(370), Math.PI / 2, 0x0f172a, true));
+        this.worldGroup.add(ModelFactory.createCar(to3DX(2680), to3DZ(370), Math.PI / 2, 0x0f172a, true));
+        this.worldGroup.add(ModelFactory.createCar(to3DX(460), to3DZ(1585), -Math.PI / 2, 0x7f1d1d, false));
+        this.worldGroup.add(ModelFactory.createCar(to3DX(1060), to3DZ(1585), Math.PI / 2, 0xe2e8f0, false));
+        this.worldGroup.add(ModelFactory.createCar(to3DX(1880), to3DZ(1595), Math.PI / 2, 0x334155, false));
+        this.worldGroup.add(ModelFactory.createCar(to3DX(940), to3DZ(970), Math.PI / 2, 0x14532d, false));
+        this.worldGroup.add(ModelFactory.createCar(to3DX(2120), to3DZ(1030), -Math.PI / 2, 0x475569, false));
+
+        // 寫實街燈（沿主幹道與街區均勻配置）
+        const lampCoords = [
+          { x: 620, y: 465 }, { x: 1120, y: 465 }, { x: 1880, y: 465 }, { x: 2380, y: 465 },
+          { x: 620, y: 940 }, { x: 1130, y: 740 }, { x: 1870, y: 740 }, { x: 2380, y: 940 },
+          { x: 1130, y: 1260 }, { x: 1870, y: 1260 },
+          { x: 620, y: 1530 }, { x: 1120, y: 1530 }, { x: 1880, y: 1530 }, { x: 2380, y: 1530 }
+        ];
+        const poleMat = new THREE.MeshStandardMaterial({ color: 0x26303d, metalness: 0.75, roughness: 0.35 });
+        const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffefc2 });
+        const coneGeo = new THREE.ConeGeometry(3.2, 4.6, 16, 1, true);
+        for (const l of lampCoords) {
+          const lx = to3DX(l.x), lz = to3DZ(l.y);
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.11, 4.8, 8), poleMat);
+          pole.position.set(lx, 2.4, lz);
+          pole.castShadow = true;
+          const arm = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.08, 0.08), poleMat);
+          arm.position.set(lx + 0.36, 4.75, lz);
+          const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 10), bulbMat);
+          bulb.position.set(lx + 0.72, 4.65, lz);
+
+          const ptLight = new THREE.PointLight(0xffb85c, 0.9, 18, 1.6);
+          ptLight.position.set(lx + 0.72, 4.35, lz);
+
+          // 柔和體積霧光錐
+          const coneMat = new THREE.MeshBasicMaterial({
+            color: 0xffcf82, transparent: true, opacity: 0.08,
+            blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+          });
+          const cone = new THREE.Mesh(coneGeo, coneMat);
+          cone.position.set(lx + 0.72, 2.35, lz);
+
+          this.worldGroup.add(pole, arm, bulb, ptLight, cone);
+          this.streetLampLights.push(ptLight);
+          this.streetLampCones.push(coneMat);
+        }
+
+        // 自然行道樹（點綴寬闊街區與廣場四周綠帶）
+        const treePositions = [
+          [6, 12], [6, 38], [6, 62], [6, 88],
+          [144, 12], [144, 38], [144, 62], [144, 88],
+          [38, 16], [66, 16], [84, 16], [112, 16],
+          [38, 84], [66, 84], [84, 84], [112, 84],
+          [42, 42], [42, 58], [108, 42], [108, 58],
+          [55, 36], [95, 36], [55, 64], [95, 64],
+          [28, 66], [122, 66], [28, 34], [122, 34]
+        ];
+        for (const [tx, tz] of treePositions) {
+          this.worldGroup.add(ModelFactory.createTree(tx, tz, 0.9 + Math.random() * 0.4));
+        }
+
+        // 互動設施控制台與發光指示晶體
+        for (const st of TOWN_STATIONS) {
+          const sx = to3DX(st.x), sz = to3DZ(st.y);
+          const ped = new THREE.Mesh(
+            new THREE.BoxGeometry(1.1, 1.3, 0.9),
+            new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.55 })
+          );
+          ped.position.set(sx, 0.65, sz);
+          ped.castShadow = true;
+          const crystal = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.36, 0),
+            new THREE.MeshStandardMaterial({ color: st.hex, emissive: st.hex, emissiveIntensity: 0.9 })
+          );
+          crystal.position.set(sx, 1.95, sz);
+          this.worldGroup.add(ped, crystal);
+          this.stationBeacons.push({ mesh: crystal, baseY: 1.95, st });
+        }
+      }
+
+      buildLabWorld3D() {
+        this.clearGroup(this.worldGroup);
+        this.streetLampLights = [];
+        this.streetLampCones = [];
+        this.buildingFacadeMats = [];
+        this.fountainParticles = [];
+        this.stationBeacons = [];
+        this.policeBeacon = null;
+
+        const w = to3DX(LAB_CONFIG.width);
+        const h = to3DZ(LAB_CONFIG.height);
+
+        // 無菌反光金屬瓷磚地板
+        const labFloorTex = TextureGen.getLabFloor();
+        const floor = new THREE.Mesh(
+          new THREE.PlaneGeometry(w, h),
+          new THREE.MeshStandardMaterial({ map: labFloorTex, roughness: 0.28, metalness: 0.35, envMapIntensity: 1.25 })
+        );
+        floor.rotation.x = -Math.PI / 2;
+        floor.position.set(w / 2, 0, h / 2);
+        floor.receiveShadow = true;
+        this.worldGroup.add(floor);
+
+        // 實驗室鋼筋混凝土外牆
+        const wallMat = new THREE.MeshStandardMaterial({ color: 0x293444, roughness: 0.65, metalness: 0.2 });
+        const addWall = (x, z, rw, rd, rh = 4.8) => {
+          const wall = new THREE.Mesh(new THREE.BoxGeometry(rw, rh, rd), wallMat);
+          wall.position.set(x, rh / 2, z);
+          wall.castShadow = true;
+          wall.receiveShadow = true;
+          this.worldGroup.add(wall);
+        };
+        addWall(w / 2, 3.8, w - 6, 0.8);
+        addWall(w / 2, h - 4.0, w - 6, 0.8);
+        addWall(4.0, h / 2, 0.8, h - 7.5);
+        addWall(w - 3.2, h / 2, 0.8, h - 7.5);
+
+        // 收容隔離室強化反光玻璃房＋不鏽鋼立柱
+        const c = LAB_CONFIG.cellRect;
+        const cx = to3DX(c.x), cz = to3DZ(c.y), cw = to3DX(c.w), cd = to3DZ(c.h);
+        const glassMat = new THREE.MeshStandardMaterial({
+          color: 0x7dd3fc, transparent: true, opacity: 0.24, roughness: 0.06, metalness: 0.5, envMapIntensity: 1.8
+        });
+        const frameMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.8, roughness: 0.25 });
+
+        const northGlass = new THREE.Mesh(new THREE.BoxGeometry(cw, 3.8, 0.16), glassMat);
+        northGlass.position.set(cx + cw / 2, 1.9, cz);
+        const southGlass = northGlass.clone();
+        southGlass.position.z = cz + cd;
+        const westGlass = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.8, cd), glassMat);
+        westGlass.position.set(cx, 1.9, cz + cd / 2);
+        this.worldGroup.add(northGlass, southGlass, westGlass);
+
+        for (const [px, pz] of [[cx, cz], [cx + cw, cz], [cx, cz + cd], [cx + cw, cz + cd]]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.28, 4.0, 0.28), frameMat);
+          post.position.set(px, 2.0, pz);
+          this.worldGroup.add(post);
+        }
+
+        // 東側雷射收容門
+        this.labDoorBars = new THREE.Group();
+        this.labDoorMat = new THREE.MeshStandardMaterial({
+          color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 1.1, transparent: true, opacity: 0.88
+        });
+        for (let i = 0; i < 6; i++) {
+          const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 3.8, 8), this.labDoorMat);
+          bar.position.set(cx + cw, 1.9, cz + 1.2 + i * ((cd - 2.4) / 5));
+          this.labDoorBars.add(bar);
+        }
+        this.worldGroup.add(this.labDoorBars);
+
+        // 室內測試台（刻意藏拙）
+        const conX = to3DX(LAB_CONFIG.consolePos.x), conZ = to3DZ(LAB_CONFIG.consolePos.y);
+        const desk = new THREE.Mesh(
+          new THREE.BoxGeometry(1.5, 1.1, 1.1),
+          new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.55, roughness: 0.35 })
+        );
+        desk.position.set(conX, 0.55, conZ);
+        desk.castShadow = true;
+        const screen = new THREE.Mesh(
+          new THREE.BoxGeometry(1.0, 0.65, 0.1),
+          new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 0.85 })
+        );
+        screen.position.set(conX, 1.45, conZ);
+        screen.rotation.x = -0.25;
+        this.worldGroup.add(desk, screen);
+        this.stationBeacons.push({ mesh: screen, baseY: 1.45, st: { id: 'lab_console', name: '測試台（按F藏拙）', x: LAB_CONFIG.consolePos.x, y: LAB_CONFIG.consolePos.y } });
+
+        // 右側地表逃生電梯發光區域
+        const ex = LAB_CONFIG.exitRect;
+        const exX = to3DX(ex.x + ex.w / 2), exZ = to3DZ(ex.y + ex.h / 2);
+        const exitPad = new THREE.Mesh(
+          new THREE.BoxGeometry(to3DX(ex.w), 0.16, to3DZ(ex.h)),
+          new THREE.MeshStandardMaterial({ color: 0x16a34a, emissive: 0x15803d, emissiveIntensity: 0.6, roughness: 0.3 })
+        );
+        exitPad.position.set(exX, 0.08, exZ);
+        const exitLight = new THREE.PointLight(0x4ade80, 1.5, 16);
+        exitLight.position.set(exX, 3.2, exZ);
+        this.worldGroup.add(exitPad, exitLight);
+
+        // 冷冽天花板無菌燈條與點光源
+        const tubeMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
+        for (const lx of [14, 30, 44]) {
+          const tube = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.12, 6.5), tubeMat);
+          tube.position.set(lx, 5.4, h / 2);
+          const l = new THREE.PointLight(0xdbeafe, 1.1, 28);
+          l.position.set(lx, 5.0, h / 2);
+          this.worldGroup.add(tube, l);
+        }
+      }
+
+      // ---------- 統一事件匯流排 ----------
+      dispatchEvent(type, payload = {}) {
+        switch (type) {
+          case 'METRIC_CHANGE': {
+            if (typeof payload.alert === 'number') {
+              this.alert = Math.max(0, Math.min(100, this.alert + payload.alert));
+              if (payload.alert !== 0 && payload.showFloat) {
+                this.spawnFloatText(this.player.x, this.player.y,
+                  `警戒 ${payload.alert > 0 ? '+' : ''}${payload.alert}%`,
+                  payload.alert > 0 ? '#f87171' : '#34d399');
+              }
+            }
+            if (typeof payload.tech === 'number') {
+              this.tech = Math.max(0, Math.min(100, this.tech + payload.tech));
+              if (payload.tech !== 0 && payload.showFloat) {
+                this.spawnFloatText(this.player.x, this.player.y,
+                  `科技依賴 +${payload.tech}%`, '#2dd4bf', 3.4);
+              }
+            }
+            this.updateHUD();
+            this.checkRouteOutcomes();
+            break;
+          }
+          case 'HABIT_RECORD': {
+            const key = payload.habit;
+            if (key && this.habits[key] !== undefined) {
+              this.habits[key] += (payload.amount || 1);
+              this.evaluateUtilityAI();
+              this.updateIntelDrawer();
+            }
+            break;
+          }
+          case 'SECRET_UNLOCK': {
+            if (!this.secrets.has(payload.id)) {
+              this.secrets.add(payload.id);
+              this.addLog(`🔍 破解秘密標籤：【${payload.title}】`);
+              this.showToast(`破解秘密標籤：${payload.title}`, 'teal');
+              this.updateIntelDrawer();
+            }
+            break;
+          }
+          case 'RUMOR_SPREAD': {
+            const { from, to, text } = payload;
+            const orb = new THREE.Mesh(
+              new THREE.SphereGeometry(0.28, 10, 10),
+              new THREE.MeshBasicMaterial({ color: 0xfb7185 })
+            );
+            this.fxGroup.add(orb);
+            this.rumorWaves.push({
+              mesh: orb,
+              x1: to3DX(from.x), z1: to3DZ(from.y),
+              x2: to3DX(to.x), z2: to3DZ(to.y),
+              progress: 0
+            });
+            audio.playRumor();
+            this.addLog(`🗣️ 謠言擴散：${from.name} 告訴 ${to.name}「${text}」`);
+            break;
+          }
+        }
+      }
+
+      // ---------- 離線權重 AI 評估與反制 ----------
+      evaluateUtilityAI() {
+        if (this.habits.nightSabotage >= 2 && !this.countermeasures.has('curfew')) {
+          this.countermeasures.add('curfew');
+          this.initSearchlights3D();
+          this.showToast('🤖 小鎮 AI 學習反制：偵測夜間破壞，已啟動 3D 宵禁探照燈！', 'amber');
+          this.addLog('🤖 AI反制啟動：夜間宵禁＋動態探照燈');
+          audio.playAlert();
+        }
+        if (this.habits.deepSocial >= 4 && !this.countermeasures.has('jammer')) {
+          this.countermeasures.add('jammer');
+          this.showToast('🤖 小鎮 AI 學習反制：權貴開始配戴腦波干擾與偽造念頭！', 'amber');
+          this.addLog('🤖 AI反制啟動：部分目標讀心出現干擾雜訊');
+          audio.playAlert();
+        }
+        if (this.habits.panic >= 2 && !this.countermeasures.has('agent')) {
+          this.countermeasures.add('agent');
+          this.spawnExternalAgent();
+          this.showToast('🤖 小鎮 AI 學習反制：恐慌過高，外部特工進駐搜捕！', 'red');
+          this.addLog('🤖 AI反制啟動：外部特工進入小鎮巡邏');
+          audio.playAlert();
+        }
+        if (this.habits.techFlood >= 2 && !this.countermeasures.has('blackmarket')) {
+          this.countermeasures.add('blackmarket');
+          this.showToast('🤖 小鎮 AI 學習反制：外星科技引發鎮內派系爭奪與黑市暗湧！', 'amber');
+          this.addLog('🤖 AI反制啟動：科技黑市興起，鎮民彼此猜忌加劇');
+        }
+        this.renderAIBadges();
+      }
+
+      initSearchlights3D() {
+        const defs = [
+          { x: 2440, y: 330, speed: 0.7, range: 280, sweep: 0.9, baseAngle: 2.0 },
+          { x: 2430, y: 1650, speed: -0.65, range: 280, sweep: 0.85, baseAngle: -2.1 },
+          { x: 560, y: 330, speed: 0.55, range: 260, sweep: 0.8, baseAngle: 0.9 }
+        ];
+        for (const d of defs) {
+          const pivot = new THREE.Group();
+          pivot.position.set(to3DX(d.x), 4.6, to3DZ(d.y));
+          const r3d = d.range * SCALE;
+          const coneGeo = new THREE.ConeGeometry(r3d * 0.34, r3d, 20, 1, true);
+          coneGeo.translate(0, -r3d / 2, 0);
+          coneGeo.rotateZ(Math.PI / 2);
+          const coneMat = new THREE.MeshBasicMaterial({
+            color: 0xfef08a, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false
+          });
+          const cone = new THREE.Mesh(coneGeo, coneMat);
+          cone.rotation.z = -0.35; // 向下照射地面
+          pivot.add(cone);
+          this.fxGroup.add(pivot);
+          this.searchlights.push({ ...d, angle: d.baseAngle, pivot });
+        }
+      }
+
+      spawnExternalAgent() {
+        if (this.npcs.some(n => n.id === 'agent_x')) return;
+        const agent = {
+          id: 'agent_x', name: '外部特工 07', role: '政府異常調查局 · 極度危險', faction: 'authority', avatar: '🕶️',
+          coatHex: 0x09090b, hatType: 'shades',
+          x: 1500, y: 120, facing: 0, walkPhase: 0, speed: 135, radius: 17,
+          patrol: [{ x: 1500, y: 200 }, { x: 1500, y: 710 }, { x: 670, y: 1000 }, { x: 1500, y: 1575 }, { x: 2335, y: 1000 }],
+          patrolIdx: 0, waitTimer: 0,
+          surface: '「根據回報，這座小鎮藏著非人類目標。」',
+          thought: '「我正在追蹤異常能量與冒牌貨，別讓我逮到！」',
+          suspicion: 40, headacheTimer: 0, rumor: '正在搜捕外星偽裝者',
+          isEnforcer: true, canScanResidue: true, isAgent: true
+        };
+        this.attachNpcMesh(agent);
+        this.npcs.push(agent);
+      }
+
+      attachNpcMesh(npc) {
+        const fac = FACTIONS[npc.faction] || FACTIONS.citizen;
+        npc.mesh = ModelFactory.createHumanMesh(npc.coatHex || 0x334155, fac.hex, npc.hatType || 'none');
+        npc.mesh.position.set(to3DX(npc.x), 0, to3DZ(npc.y));
+        this.entityGroup.add(npc.mesh);
+      }
+
+      // ---------- 重置與初始化 ----------
+      resetGame(startMode = 'town', autoStart = true) {
+        this.mode = startMode;
+        this.day = 1;
+        this.time = 0.28;
+        this.alert = startMode === 'lab' ? 88 : 12;
+        this.tech = 5;
+        this.energy = 100;
+        this.blackmailScore = 0;
+        this.escapedLabCount = 0;
+        this.mindVision = false;
+        this.secrets.clear();
+        this.probedNpcs.clear();
+        this.sharedTechs.clear();
+        this.usedBlackmails.clear();
+        this.habits = { nightSabotage: 0, deepSocial: 0, panic: 0, techFlood: 0 };
+        this.countermeasures.clear();
+        this.clearGroup(this.entityGroup);
+        this.clearGroup(this.fxGroup);
+        this.residues = [];
+        this.rumorWaves = [];
+        this.scanWaves = [];
+        this.floatTexts = [];
+        this.searchlights = [];
+        this.smallTalkCooldown = 8;
+        this.labelsLayer.innerHTML = '';
+
+        // 生成 16 位小鎮 3D NPC
+        this.npcs = NPC_TEMPLATES.map(t => {
+          const npc = {
+            ...t,
+            x: t.home.x, y: t.home.y,
+            facing: 0, walkPhase: Math.random() * 6,
+            speed: t.isGossipHub ? 82 : (t.isEnforcer ? 92 : 68),
+            radius: 16, patrolIdx: 0, waitTimer: Math.random() * 2,
+            suspicion: 0, headacheTimer: 0, nudgeTimer: 0, nudgeTarget: null,
+            rumor: null, rumorCooldown: 0, jamBypassed: false
+          };
+          return npc;
+        });
+
+        // 重置玩家於中心噴水廣場旁，視野寬廣且不擁擠
+        this.player.x = 1360;
+        this.player.y = 1080;
+        this.player.moveTarget = null;
+        this.player.form = 'human';
+        this.player.disguiseId = null;
+        this.player.disguiseName = '外地旅人（初始偽裝）';
+        this.player.disguiseAvatar = '🕵️';
+        this.player.disguiseFaction = 'citizen';
+        this.syncPlayer3DAppearance(0x0f766e, 0x5eead4, 'none');
+
+        document.getElementById('eventLog').innerHTML = '<div>• 降落於 3D 迷霧小鎮，百變潛伏模組啟動。</div>';
+        document.getElementById('mindOverlay').style.opacity = '0';
+        document.getElementById('btnMindVision').classList.remove('active-glow');
+        this.player.mindRing.visible = false;
+
+        if (startMode === 'lab') {
+          this.enterUndergroundLab(false);
+        } else {
+          this.buildTownWorld3D();
+          this.npcs.forEach(n => this.attachNpcMesh(n));
+          this.camLookAt.set(to3DX(this.player.x), 1.2, to3DZ(this.player.y));
+          this.updateSceneUI();
+        }
+
+        this.renderAIBadges();
+        this.updateIntelDrawer();
+        this.updateHUD();
+        this.updateIdentityUI();
+
+        if (autoStart) {
+          this.running = true;
+          this.paused = false;
+        }
+      }
+
+      syncPlayer3DAppearance(coatHex, accentHex, hatType) {
+        const u = this.player.humanMesh.userData;
+        u.bodyMat.color.setHex(coatHex);
+        u.badgeMat.color.setHex(accentHex);
+        u.badgeMat.emissive.setHex(accentHex);
+        u.ringMat.color.setHex(accentHex);
+        ModelFactory.applyHat(u.hatGroup, hatType, accentHex);
+      }
+
+      syncPlayerFormVisibility() {
+        this.player.humanMesh.visible = this.player.form === 'human';
+        this.player.alienMesh.visible = this.player.form === 'true';
+        this.player.propMesh.visible = this.player.form === 'prop';
+      }
+
+      // ---------- 切換至 3D 地下收容實驗室 ----------
+      enterUndergroundLab(showTransitionModal = true) {
+        this.mode = 'lab';
+        this.clearGroup(this.entityGroup);
+        this.clearGroup(this.fxGroup);
+        this.residues = [];
+        this.rumorWaves = [];
+        this.searchlights = [];
+        this.buildLabWorld3D();
+
+        // 重建實驗室版本的物件擬態模型（實驗推車）
+        this.player.group.remove(this.player.propMesh);
+        this.player.propMesh = ModelFactory.createPropMesh(true);
+        this.player.group.add(this.player.propMesh);
+
+        this.player.x = 220;
+        this.player.y = 335;
+        this.player.moveTarget = null;
+        this.player.form = 'true';
+        this.player.disguiseId = null;
+        this.player.disguiseName = '收容實驗體 #09';
+        this.player.disguiseAvatar = '👽';
+        this.player.disguiseFaction = 'citizen';
+        this.syncPlayerFormVisibility();
+        this.energy = 85;
+        this.camLookAt.set(to3DX(this.player.x), 1.2, to3DZ(this.player.y));
+
+        this.labState = { doorOpen: false, playedDumb: false, internRecruited: false, guardReduced: false };
+
+        this.labNpcs = [
+          {
+            id: 'lab_intern', name: '實習生小陳', role: '值班實習生 · 怨氣極重', faction: 'tech', avatar: '🧑‍🔬',
+            coatHex: 0x0d9488, hatType: 'visor',
+            x: 410, y: 270, facing: 0, walkPhase: 0, speed: 62, radius: 16,
+            patrol: [{ x: 405, y: 265 }, { x: 415, y: 390 }, { x: 560, y: 240 }],
+            patrolIdx: 0, waitTimer: 1.5,
+            surface: '「別亂動，我只是來抄測試數據的...」',
+            thought: '「主管每次都搶我論文功勞！收容門密碼明明是 8904，好想讓他出糗！」',
+            secretId: 'lab_code', secretTitle: '實驗室門禁 8904', secretDesc: '實習生痛恨主管搶功勞，願意私下交易並洩漏門禁！',
+            suspicion: 15, headacheTimer: 0
+          },
+          {
+            id: 'lab_chief', name: '研究主管博士', role: '收容區負責人 · 貪功好名', faction: 'tech', avatar: '🥼',
+            coatHex: 0xe2e8f0, hatType: 'none',
+            x: 425, y: 420, facing: 0, walkPhase: 0, speed: 55, radius: 16,
+            patrol: [{ x: 425, y: 420 }, { x: 640, y: 460 }, { x: 520, y: 340 }],
+            patrolIdx: 0, waitTimer: 2,
+            surface: '「這隻外星樣本將讓我名留青史！」',
+            thought: '「其實反應爐一直不穩，如果能逼出它的外星能源技術，我就發達了...」',
+            secretId: 'lab_reactor', secretTitle: '主管的反應爐危機', secretDesc: '可用「帶後門的外星科技」進行技術綁架，反客為主成為受保護顧問！',
+            suspicion: 25, headacheTimer: 0
+          },
+          {
+            id: 'lab_guard1', name: '武裝守衛 A', role: '收容區巡邏守衛', faction: 'authority', avatar: '💂',
+            coatHex: 0x1e3a8a, hatType: 'helmet',
+            x: 690, y: 240, facing: 0, walkPhase: 0, speed: 84, radius: 17,
+            patrol: [{ x: 690, y: 200 }, { x: 690, y: 470 }, { x: 860, y: 470 }, { x: 860, y: 200 }],
+            patrolIdx: 0, waitTimer: 0.5,
+            surface: '「全區戒備中！」',
+            thought: '「這怪物如果測試評級很低，我就不用加夜班看守了...」',
+            suspicion: 20, headacheTimer: 0, isEnforcer: true
+          },
+          {
+            id: 'lab_guard2', name: '武裝守衛 B', role: '電梯口看守（裝弱會調離）', faction: 'authority', avatar: '💂',
+            coatHex: 0x1e3a8a, hatType: 'helmet',
+            x: 880, y: 335, facing: 0, walkPhase: 0, speed: 70, radius: 17,
+            patrol: [{ x: 880, y: 260 }, { x: 880, y: 410 }],
+            patrolIdx: 0, waitTimer: 1,
+            surface: '「沒有授權不准靠近出口電梯。」',
+            thought: '「如果主管判定樣本無害，我就能去吃宵夜了。」',
+            suspicion: 20, headacheTimer: 0, isEnforcer: true
+          }
+        ];
+        this.labNpcs.forEach(n => this.attachNpcMesh(n));
+
+        this.updateSceneUI();
+        this.updateIdentityUI();
+        this.updateHUD();
+        this.addLog('🚨 潛伏失敗遭收容！進入【3D 地下實驗室反殺】階段。');
+
+        if (showTransitionModal) {
+          this.paused = true;
+          this.showEndingModal({
+            icon: '🧪',
+            tag: '被統治線啟動 · 絕非 Game Over',
+            title: '遭捕收容：地下實驗室反殺',
+            desc: '你被送進地下玻璃收容室！先到測試台按 [F]「刻意藏拙」調離看守，再隔著玻璃深度讀心收買實習生開門、擬態變身溜向電梯；或直接對主管使出「技術綁架」反客為主重返小鎮！',
+            continueLabel: '開始實驗室反殺',
+            onContinue: () => {
+              document.getElementById('endingModal').classList.add('hidden');
+              this.paused = false;
+            }
+          });
+        } else {
+          this.showToast('🧪 3D 地下收容室：試著拖曳旋轉視角，在測試台裝弱並讀心實習生反殺！', 'amber');
+        }
+      }
+
+      // ---------- 從實驗室成功反殺回到 3D 小鎮 ----------
+      returnToTownFromLab(method) {
+        this.mode = 'town';
+        this.escapedLabCount++;
+        this.clearGroup(this.entityGroup);
+        this.clearGroup(this.fxGroup);
+        this.buildTownWorld3D();
+        this.npcs.forEach(n => {
+          n.suspicion = Math.min(n.suspicion, 25);
+          this.attachNpcMesh(n);
+        });
+        if (this.countermeasures.has('curfew')) this.initSearchlights3D();
+
+        // 還原小鎮盆栽擬態模型
+        this.player.group.remove(this.player.propMesh);
+        this.player.propMesh = ModelFactory.createPropMesh(false);
+        this.player.group.add(this.player.propMesh);
+
+        this.player.x = 2335;
+        this.player.y = 1690;
+        this.player.moveTarget = null;
+        this.player.form = 'human';
+        this.player.disguiseId = null;
+        this.player.disguiseName = method === 'hostage' ? '特聘外星技術顧問' : '脫逃變裝者';
+        this.player.disguiseAvatar = method === 'hostage' ? '🛸' : '🕵️';
+        this.player.disguiseFaction = method === 'hostage' ? 'tech' : 'citizen';
+        this.syncPlayer3DAppearance(0x0f766e, 0x2dd4bf, method === 'hostage' ? 'visor' : 'none');
+        this.syncPlayerFormVisibility();
+
+        if (method === 'hostage') {
+          this.tech = Math.min(100, this.tech + 35);
+          this.alert = 32;
+          this.showToast('🔥 技術綁架成功！你以「受保護顧問」身分重返小鎮（科技依賴 +35%）！', 'teal');
+          this.addLog('🔥 實驗室技術綁架成功！翻身成為小鎮特聘顧問。');
+        } else {
+          this.alert = 42;
+          this.showToast('🎭 越獄成功！你變身混出地下實驗室，重返迷霧小鎮！', 'purple');
+          this.addLog('🎭 成功從地下實驗室越獄，重返小鎮。');
+        }
+
+        audio.playSuccess();
+        this.updateSceneUI();
+        this.updateIdentityUI();
+        this.updateHUD();
+        this.checkRouteOutcomes();
+      }
+
+      checkRouteOutcomes() {
+        if (this.mode === 'lab' || !this.running) return;
+        if (this.tech >= 80 && this.alert < 45) {
+          this.running = false;
+          audio.playSuccess();
+          this.showEndingModal({
+            icon: '🤝', tag: '結局達成 · 和平合作線', title: '受保護的外星科技顧問',
+            desc: '小鎮的發電網與醫療系統已完全離不開你的黑科技，而鎮民的信任壓過了恐懼。鎮長公開宣布給予你榮譽市民身分，人類與外星文明在這座迷霧小鎮迎來共存！'
+          });
+          return;
+        }
+        if ((this.blackmailScore >= 2 && this.tech >= 45) || (this.tech >= 75 && this.alert >= 50 && this.alert < 100)) {
+          this.running = false;
+          audio.playSuccess();
+          this.showEndingModal({
+            icon: '👑', tag: '結局達成 · 暗中統治線', title: '幕後黑手：傀儡小鎮之主',
+            desc: '你手握鎮長與警長的致命把柄，又透過外星技術綁住了整個小鎮的命脈。表面上人類依然照常運作，但每個決策背後都聽命於隱身人群中的百變讀心者！'
+          });
+          return;
+        }
+        if (this.alert >= 100) {
+          audio.playAlert();
+          this.enterUndergroundLab(true);
+        }
+      }
+
+      // ==================== 6. 玩家主動操作 ====================
+      spawn3DScanWave(colorHex = 0x2dd4bf, maxR = 13) {
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(0.4, 0.75, 36),
+          new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(to3DX(this.player.x), 0.14, to3DZ(this.player.y));
+        this.fxGroup.add(ring);
+        this.scanWaves.push({ mesh: ring, scale: 1, maxScale: maxR, alpha: 0.9 });
+      }
+
+      toggleMindVision() {
+        if (this.paused || !this.running) return;
+        this.mindVision = !this.mindVision;
+        audio.playMindToggle(this.mindVision);
+        document.getElementById('mindOverlay').style.opacity = this.mindVision ? '1' : '0';
+        document.getElementById('btnMindVision').classList.toggle('active-glow', this.mindVision);
+        this.player.mindRing.visible = this.mindVision;
+        if (this.mindVision) this.spawn3DScanWave(0x2dd4bf, 18);
+      }
+
+      performDeepProbe() {
+        if (this.paused || !this.running || !this.nearestNpc) return;
+        const npc = this.nearestNpc;
+        if (this.energy < 15) {
+          this.showToast('能量不足！可切換「外星真身」在無人處快速充能。', 'amber');
+          return;
+        }
+
+        this.energy = Math.max(0, this.energy - 15);
+        this.spawn3DScanWave(0xfbbf24, 9);
+        audio.playDeepProbe();
+
+        const isJammed = this.mode === 'town' &&
+          this.countermeasures.has('jammer') &&
+          npc.faction === 'authority' &&
+          !npc.jamBypassed;
+
+        if (isJammed) {
+          npc.jamBypassed = true;
+          npc.headacheTimer = 3.0;
+          npc.suspicion = Math.min(100, npc.suspicion + 18);
+          this.spawnFloatText(npc.x, npc.y, '⚡ 腦波干擾！再讀一次穿透', '#f59e0b');
+          this.showToast(`${npc.name} 配戴了 AI 腦波干擾器！再深度讀心一次即可穿透。`, 'amber');
+          this.updateHUD();
+          return;
+        }
+
+        this.probedNpcs.add(npc.id);
+        npc.headacheTimer = 3.5;
+        npc.suspicion = Math.min(100, npc.suspicion + (this.mode === 'lab' ? 12 : 22));
+        this.spawnFloatText(npc.x, npc.y, '🧠 頭痛起疑！記憶已竊取', '#5eead4');
+
+        if (npc.secretId) {
+          this.dispatchEvent('SECRET_UNLOCK', { id: npc.secretId, title: npc.secretTitle });
+        } else {
+          this.showToast(`已竊取 ${npc.name} 的口頭禪與記憶（變身成他更安全！）`, 'teal');
+        }
+
+        if (this.mode === 'town') {
+          if (npc.suspicion >= 45) npc.rumor = '剛才經過的人讓我莫名劇烈頭痛';
+          this.dispatchEvent('HABIT_RECORD', { habit: 'deepSocial', amount: 1 });
+          this.dispatchEvent('METRIC_CHANGE', { alert: 3 });
+        }
+
+        this.openNpcModal(npc, true);
+        this.updateHUD();
+      }
+
+      mimicNearestNpc() {
+        if (this.paused || !this.running || !this.nearestNpc) return;
+        const npc = this.nearestNpc;
+        if (this.energy < 20) {
+          this.showToast('擬態能量不足（需要 20）！', 'amber');
+          return;
+        }
+
+        const witnesses = this.getWitnesses(210, npc.id);
+        this.energy = Math.max(0, this.energy - 20);
+        this.player.form = 'human';
+        this.player.disguiseId = npc.id;
+        this.player.disguiseName = npc.name;
+        this.player.disguiseAvatar = npc.avatar;
+        this.player.disguiseFaction = npc.faction;
+
+        const fac = FACTIONS[npc.faction] || FACTIONS.citizen;
+        this.syncPlayer3DAppearance(npc.coatHex || 0x334155, fac.hex, npc.hatType || 'none');
+        this.syncPlayerFormVisibility();
+        this.spawn3DScanWave(0xc084fc, 6);
+
+        audio.playShapeshift();
+        this.spawnResidue(this.player.x, this.player.y);
+        this.spawnFloatText(this.player.x, this.player.y, `🎭 擬態成 ${npc.name}`, '#c084fc');
+
+        if (!this.probedNpcs.has(npc.id)) {
+          this.showToast(`已變身成 ${npc.name}！（提醒：未先讀心，遇熟人盤問較易露餡）`, 'amber');
+        } else {
+          this.showToast(`完美擬態成 ${npc.name}（已複製 3D 外表與記憶）！`, 'purple');
+        }
+
+        if (witnesses.length > 0 && this.mode === 'town') {
+          witnesses.forEach(w => {
+            w.suspicion = Math.min(100, w.suspicion + 40);
+            w.rumor = '我親眼看到有人瞬間變臉成別人！';
+          });
+          this.dispatchEvent('METRIC_CHANGE', { alert: 14, showFloat: true });
+          this.dispatchEvent('HABIT_RECORD', { habit: 'panic', amount: 1 });
+          this.showToast(`⚠️ ${witnesses[0].name} 目擊了你當眾變身！警戒度大幅上升！`, 'red');
+          audio.playAlert();
+        }
+
+        this.updateIdentityUI();
+        this.updateHUD();
+      }
+
+      togglePropForm() {
+        if (this.paused || !this.running) return;
+        if (this.player.form === 'prop') {
+          this.player.form = 'human';
+          this.spawnResidue(this.player.x, this.player.y);
+          audio.playShapeshift();
+          this.showToast('解除物件擬態，恢復人形偽裝。', 'teal');
+        } else {
+          if (this.energy < 10) {
+            this.showToast('能量不足，無法擬態成物件！', 'amber');
+            return;
+          }
+          this.player.propIcon = this.mode === 'lab' ? '🛒' : '🪴';
+          this.player.form = 'prop';
+          this.player.moveTarget = null;
+          audio.playShapeshift();
+          this.spawn3DScanWave(0x4ade80, 5);
+          this.showToast(`已變身 3D ${this.mode === 'lab' ? '實驗推車' : '盆栽'} 隱藏中，守衛將無視你！`, 'purple');
+        }
+        this.syncPlayerFormVisibility();
+        this.updateIdentityUI();
+      }
+
+      toggleTrueForm() {
+        if (this.paused || !this.running) return;
+        if (this.player.form === 'true') {
+          this.player.form = 'human';
+          this.spawnResidue(this.player.x, this.player.y);
+          audio.playShapeshift();
+          this.showToast('收斂外星真身，切換回偽裝型態。', 'teal');
+        } else {
+          this.player.form = 'true';
+          audio.playShapeshift();
+          this.spawn3DScanWave(0xa855f7, 7);
+          this.showToast('👽 展開 3D 外星真身：高速懸浮＋快速充能（切勿被目擊！）', 'red');
+        }
+        this.syncPlayerFormVisibility();
+        this.updateIdentityUI();
+      }
+
+      performInteract() {
+        if (this.paused || !this.running) return;
+        if (this.mode === 'lab' && this.nearestStation && this.nearestStation.id === 'lab_console') {
+          this.handleLabConsole();
+          return;
+        }
+        if (this.mode === 'town' && this.nearestStation) {
+          this.openStationModal(this.nearestStation);
+          return;
+        }
+        if (this.nearestNpc) {
+          this.openNpcModal(this.nearestNpc, false);
+        }
+      }
+
+      handleLabConsole() {
+        if (this.labState.playedDumb) {
+          this.showToast('你已經在測試中裝弱過了，守衛已經放鬆警戒！', 'teal');
+          return;
+        }
+        this.labState.playedDumb = true;
+        this.labState.guardReduced = true;
+        const removed = this.labNpcs.find(n => n.id === 'lab_guard2');
+        if (removed && removed.mesh) this.entityGroup.remove(removed.mesh);
+        this.labNpcs = this.labNpcs.filter(n => n.id !== 'lab_guard2');
+        audio.playSuccess();
+        this.showToast('🎭 刻意藏拙成功！主管判定你智力低下，已撤走電梯口的武裝守衛 B！', 'teal');
+        this.addLog('🧪 在測試中刻意裝弱，成功調離一名武裝看守。');
+        this.updateObjectiveUI();
+      }
+
+      // ---------- 互動 Modal（設施與 NPC） ----------
+      openStationModal(station) {
+        this.paused = true;
+        const modal = document.getElementById('interactionModal');
+        document.getElementById('modalAvatar').textContent = station.icon;
+        document.getElementById('modalNpcName').textContent = station.name;
+        document.getElementById('modalFaction').textContent = '小鎮設施';
+        document.getElementById('modalFaction').className = 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-700 text-slate-200';
+        document.getElementById('modalRole').textContent = '環境互動節點';
+        document.getElementById('modalSurface').textContent = station.desc;
+        document.getElementById('modalMindBox').classList.add('hidden');
+
+        const opts = document.getElementById('modalOptions');
+        opts.innerHTML = '';
+        const isNight = this.isNight();
+
+        if (station.type === 'power') {
+          this.addModalOption(opts, '⚡ 偷電快速充滿能量（需外星真身或技術線偽裝）',
+            this.player.form === 'true' || this.player.disguiseFaction === 'tech',
+            'btn-purple', () => {
+              this.energy = 100;
+              this.spawnResidue(this.player.x, this.player.y);
+              if (isNight) this.dispatchEvent('HABIT_RECORD', { habit: 'nightSabotage', amount: 1 });
+              this.dispatchEvent('METRIC_CHANGE', { alert: isNight ? 6 : 12, showFloat: true });
+              this.showToast('⚡ 偷電完成！能量補滿至 100%。', 'purple');
+              audio.playSuccess();
+              this.closeModal();
+            });
+          this.addModalOption(opts, '🔧 秘密植入外星高效模組（科技依賴 +16%，警戒 +4%）',
+            !this.sharedTechs.has('grid_mod'),
+            'btn-teal', () => {
+              this.sharedTechs.add('grid_mod');
+              this.dispatchEvent('HABIT_RECORD', { habit: 'techFlood', amount: 1 });
+              this.dispatchEvent('METRIC_CHANGE', { tech: 16, alert: 4, showFloat: true });
+              this.showToast('小鎮供電效率暴增！技術線對外星科技更著迷了。', 'teal');
+              audio.playSuccess();
+              this.closeModal();
+            });
+        } else if (station.type === 'police') {
+          const canAccess = this.player.disguiseFaction === 'authority' || this.player.form === 'true' || this.secrets.has('sheriff_booze');
+          this.addModalOption(opts, '📡 駭入清空監視紀錄（警戒 -18%，需權力線偽裝/真身/警長秘密）',
+            canAccess, 'btn-amber', () => {
+              if (isNight) this.dispatchEvent('HABIT_RECORD', { habit: 'nightSabotage', amount: 1 });
+              this.dispatchEvent('METRIC_CHANGE', { alert: -18, showFloat: true });
+              this.showToast('📡 已刪除可疑監視畫面，人類警戒度大幅下降！', 'teal');
+              audio.playSuccess();
+              this.closeModal();
+            });
+        } else if (station.type === 'plaza') {
+          this.addModalOption(opts, '📰 張貼「流星雨與電器異常科普公告」（消耗 15 能量，警戒 -10%）',
+            this.energy >= 15, 'btn-teal', () => {
+              this.energy -= 15;
+              this.dispatchEvent('METRIC_CHANGE', { alert: -10, showFloat: true });
+              this.showToast('📰 鎮民看了公告紛紛鬆了一口氣，警戒度降低！', 'teal');
+              audio.playSuccess();
+              this.closeModal();
+            });
+        }
+
+        this.addModalOption(opts, '離開', true, 'btn-slate', () => this.closeModal());
+        modal.classList.remove('hidden');
+      }
+
+      openNpcModal(npc, fromProbe = false) {
+        this.paused = true;
+        const modal = document.getElementById('interactionModal');
+        const fac = FACTIONS[npc.faction] || FACTIONS.citizen;
+
+        document.getElementById('modalAvatar').textContent = npc.avatar;
+        document.getElementById('modalNpcName').textContent = npc.name;
+        document.getElementById('modalFaction').textContent = fac.name;
+        document.getElementById('modalFaction').className = `px-2 py-0.5 rounded-full text-[11px] font-bold border ${fac.badgeBg}`;
+        document.getElementById('modalRole').textContent = npc.role;
+        document.getElementById('modalSurface').textContent = npc.surface;
+
+        const mindBox = document.getElementById('modalMindBox');
+        const probed = this.probedNpcs.has(npc.id);
+        if (this.mindVision || probed || fromProbe) {
+          mindBox.classList.remove('hidden');
+          document.getElementById('modalSusTag').textContent = `個人懷疑度 ${Math.round(npc.suspicion)}%`;
+          document.getElementById('modalThought').textContent = npc.nudgeable && npc.nudgeThought && !probed
+            ? npc.nudgeThought : npc.thought;
+        } else {
+          mindBox.classList.add('hidden');
+        }
+
+        const opts = document.getElementById('modalOptions');
+        opts.innerHTML = '';
+
+        // 實驗室選項
+        if (this.mode === 'lab') {
+          if (npc.id === 'lab_intern') {
+            const unlocked = this.secrets.has('lab_code');
+            this.addModalOption(opts,
+              unlocked ? '🤝 用外星論文資料收買實習生：立刻打開收容室雷射門！'
+                : '🔒 （先對實習生按「深度讀心」找出他的怨氣與密碼）',
+              unlocked && !this.labState.doorOpen, 'btn-teal', () => {
+                this.labState.doorOpen = true;
+                this.labState.internRecruited = true;
+                if (this.labDoorBars) this.labDoorBars.visible = false;
+                audio.playSuccess();
+                this.showToast('🔓 實習生偷偷關閉了雷射門！快變身成他或擬態推車溜去右側電梯！', 'teal');
+                this.addLog('🧪 成功讀心分化實習生，雷射門已解除！');
+                this.updateObjectiveUI();
+                this.closeModal();
+              });
+          }
+          if (npc.id === 'lab_chief') {
+            const unlocked = this.secrets.has('lab_reactor');
+            this.addModalOption(opts,
+              unlocked ? '⚡【技術綁架】交出「帶後門的外星反應爐方案」，反客為主成為受保護顧問！'
+                : '🔒 （先對主管按「深度讀心」看穿他的野心）',
+              unlocked, 'btn-amber', () => {
+                this.closeModal();
+                this.returnToTownFromLab('hostage');
+              });
+          }
+          this.addModalOption(opts, '🧠 立刻進行深度讀心（消耗 15 能量）', !probed && this.energy >= 15, 'btn-purple', () => {
+            this.closeModal();
+            this.nearestNpc = npc;
+            this.performDeepProbe();
+          });
+          this.addModalOption(opts, '結束對話', true, 'btn-slate', () => this.closeModal());
+          modal.classList.remove('hidden');
+          return;
+        }
+
+        // 生活破綻檢定
+        if (!fromProbe && npc.smallTalk && Math.random() < 0.55 && this.smallTalkCooldown <= 0) {
+          this.smallTalkCooldown = 25;
+          document.getElementById('modalSurface').textContent = `【生活破綻考驗】${npc.smallTalk.q}`;
+          npc.smallTalk.options.forEach(o => {
+            const showHint = (this.mindVision || probed) && o.hint;
+            this.addModalOption(opts, (showHint ? '🧠 [讀心洞察] ' : '') + o.text, true, showHint ? 'btn-teal' : 'btn-slate', () => {
+              if (o.ok) {
+                npc.suspicion = Math.max(0, npc.suspicion - 8);
+                this.dispatchEvent('METRIC_CHANGE', { alert: -3, showFloat: true });
+                this.showToast(`完美融入人類日常！${npc.name} 對你卸下心防。`, 'teal');
+                audio.playSuccess();
+              } else {
+                npc.suspicion = Math.min(100, npc.suspicion + 35);
+                npc.rumor = '剛才有人表現得完全不像人類！';
+                this.dispatchEvent('METRIC_CHANGE', { alert: 12, showFloat: true });
+                this.showToast(`糟糕！${npc.name} 驚呆了：「他剛剛到底幹了什麼？！」`, 'red');
+                audio.playAlert();
+              }
+              this.closeModal();
+            });
+          });
+          modal.classList.remove('hidden');
+          return;
+        }
+
+        // 秘密拼圖勒索（鎮長）
+        if (npc.id === 'mayor') {
+          const hasPuzzle = this.secrets.has('mayor_safe') && this.secrets.has('secret_date');
+          const done = this.usedBlackmails.has('mayor');
+          this.addModalOption(opts,
+            done ? '✅ 已掌握鎮長把柄（鎮長正聽命於你）'
+              : (hasPuzzle ? '👑【秘密拼圖勒索】道出「10/14 外遇與保險箱密碼」（警戒 -22%，暗中統治 +1）'
+                : '🔒 勒索鎖定：需同時讀心【鎮長】與【秘書小薇】拼湊密碼'),
+            hasPuzzle && !done, 'btn-amber', () => {
+              this.usedBlackmails.add('mayor');
+              this.blackmailScore++;
+              this.dispatchEvent('HABIT_RECORD', { habit: 'deepSocial', amount: 2 });
+              this.dispatchEvent('METRIC_CHANGE', { alert: -22, tech: 12, showFloat: true });
+              this.showToast('👑 鎮長冷汗直流！答應壓下警戒並暗中配合你的指令！', 'amber');
+              this.addLog('👑 成功以「10/14 秘密拼圖」勒索鎮長！');
+              audio.playSuccess();
+              this.closeModal();
+            });
+        }
+
+        // 勒索警長
+        if (npc.id === 'sheriff') {
+          const hasSecret = this.secrets.has('sheriff_booze');
+          const done = this.usedBlackmails.has('sheriff');
+          this.addModalOption(opts,
+            done ? '✅ 警長已被你暗中握住把柄'
+              : (hasSecret ? '👑【把柄脅迫】拿走私酒與監控盲區威脅警長（警戒 -20%，暗中統治 +1）'
+                : '🔒 需先深度讀心【警長老陳】取得把柄'),
+            hasSecret && !done, 'btn-amber', () => {
+              this.usedBlackmails.add('sheriff');
+              this.blackmailScore++;
+              npc.suspicion = 0;
+              this.dispatchEvent('HABIT_RECORD', { habit: 'deepSocial', amount: 2 });
+              this.dispatchEvent('METRIC_CHANGE', { alert: -20, tech: 8, showFloat: true });
+              this.showToast('👑 警長臉色鐵青，立刻調鬆了全鎮巡邏警戒！', 'amber');
+              this.addLog('👑 成功脅迫警長老陳，掌握小鎮警力！');
+              audio.playSuccess();
+              this.closeModal();
+            });
+        }
+
+        // 技術線交易
+        if (npc.wantsTech) {
+          const unlocked = this.secrets.has(npc.secretId);
+          const done = this.sharedTechs.has(npc.wantsTech);
+          this.addModalOption(opts,
+            done ? `✅ 已交付外星科技給 ${npc.name}`
+              : (unlocked ? `🛸【釋出外星科技】${npc.techOfferName}（科技依賴 +26%）`
+                : `🔒 先深度讀心 ${npc.name}，了解他最渴望什麼技術`),
+            unlocked && !done, 'btn-teal', () => {
+              this.sharedTechs.add(npc.wantsTech);
+              this.dispatchEvent('HABIT_RECORD', { habit: 'techFlood', amount: 1 });
+              this.dispatchEvent('METRIC_CHANGE', { tech: 26, alert: npc.id === 'doctor' ? -6 : 4, showFloat: true });
+              this.showToast(`🛸 ${npc.name} 震驚不已！小鎮對你的科技依賴度暴增 +26%！`, 'teal');
+              this.addLog(`🛸 向 ${npc.name} 釋出外星科技，科技依賴度大幅提升。`);
+              audio.playSuccess();
+              this.closeModal();
+            });
+        }
+
+        // 酒保帶風向
+        if (npc.id === 'bartender') {
+          const unlocked = this.secrets.has('gossip_spin');
+          this.addModalOption(opts,
+            unlocked ? '🍸【謠言反操作】讓酒保散播「外星人只是拍電影」假八卦（耗能 20，警戒 -16%）'
+              : '🔒 先深度讀心酒保阿福解鎖帶風向管道',
+            unlocked && this.energy >= 20, 'btn-teal', () => {
+              this.energy -= 20;
+              this.dispatchEvent('METRIC_CHANGE', { alert: -16, showFloat: true });
+              this.npcs.forEach(n => { if (n.rumor) n.rumor = null; n.suspicion = Math.max(0, n.suspicion - 15); });
+              this.showToast('🍸 酒保阿福把整條街的風向都帶偏了，鎮民懷疑度下降！', 'teal');
+              this.addLog('🍸 透過酒保阿福散播假八卦，成功洗白風向。');
+              audio.playSuccess();
+              this.closeModal();
+            });
+        }
+
+        // 念頭放大
+        if (npc.nudgeable) {
+          this.addModalOption(opts, '✨【念頭放大】輕度心理暗示：放大對方想偷懶的念頭（耗能 15，使其離崗）',
+            this.energy >= 15 && npc.suspicion < 65, 'btn-purple', () => {
+              this.energy -= 15;
+              npc.nudgeTimer = 22;
+              npc.nudgeTarget = { x: 360, y: 1620 };
+              this.spawnFloatText(npc.x, npc.y, '✨ 哎呀…好想先去偷懶一下', '#c084fc');
+              this.showToast(`心理暗示成功！${npc.name} 決定暫時離崗摸魚去。`, 'purple');
+              audio.playMindToggle(true);
+              this.closeModal();
+            });
+        }
+
+        if (!probed) {
+          this.addModalOption(opts, '🧠 進行深度讀心（耗能 15，挖掘秘密但對方會頭痛起疑）', this.energy >= 15, 'btn-amber', () => {
+            this.closeModal();
+            this.nearestNpc = npc;
+            this.performDeepProbe();
+          });
+        }
+
+        this.addModalOption(opts, '結束對話', true, 'btn-slate', () => this.closeModal());
+        modal.classList.remove('hidden');
+      }
+
+      addModalOption(container, label, enabled, styleClass, onClick) {
+        const btn = document.createElement('button');
+        btn.className = `w-full text-left px-4 py-3 rounded-xl font-bold text-xs sm:text-sm transition flex items-center justify-between gap-2 ${
+          enabled
+            ? `${styleClass === 'btn-teal' ? 'bg-teal-900/80 hover:bg-teal-800 border-teal-500/50 text-teal-100'
+              : styleClass === 'btn-amber' ? 'bg-amber-900/80 hover:bg-amber-800 border-amber-500/50 text-amber-100'
+              : styleClass === 'btn-purple' ? 'bg-purple-900/80 hover:bg-purple-800 border-purple-500/50 text-purple-100'
+              : 'bg-slate-800 hover:bg-slate-700 border-slate-600 text-slate-200'} border cursor-pointer`
+            : 'bg-slate-900/60 border border-slate-800 text-slate-500 cursor-not-allowed'
+        }`;
+        btn.disabled = !enabled;
+        btn.textContent = label;
+        if (enabled) btn.addEventListener('click', onClick);
+        container.appendChild(btn);
+      }
+
+      closeModal() {
+        document.getElementById('interactionModal').classList.add('hidden');
+        this.paused = false;
+      }
+
+      // ==================== 7. 主更新迴圈 (3D Physics, AI & Animation) ====================
+      update(dt, elapsed) {
+        if (!this.running || this.paused) {
+          this.updateCamera3D(dt);
+          return;
+        }
+
+        // 日夜時間與動態 3D 光照
+        if (this.mode === 'town') {
+          const prevNight = this.isNight();
+          this.time += dt / this.dayLengthSec;
+          if (this.time >= 1) {
+            this.time -= 1;
+            this.day++;
+            this.showToast(`🌅 第 ${this.day} 天破曉！小鎮結算昨日情報。`, 'teal');
+            this.addLog(`🌅 進入第 ${this.day} 天。`);
+            if (this.tech >= 40) this.dispatchEvent('METRIC_CHANGE', { alert: -4 });
+          }
+          if (!prevNight && this.isNight()) {
+            this.showToast('🌙 夜幕降臨：路燈亮起，適合展開外星真身潛行！', 'purple');
+          }
+          this.updateDayNightLighting3D();
+        } else {
+          // 實驗室固定冷冽環境光
+          this.scene.background.setHex(0x0b1018);
+          this.scene.fog.color.setHex(0x0b1018);
+          this.scene.fog.density = 0.011;
+          this.hemiLight.intensity = 0.7;
+          this.dirLight.intensity = 0.55;
+        }
+
+        if (this.smallTalkCooldown > 0) this.smallTalkCooldown -= dt;
+
+        // 能量消長
+        if (this.player.form === 'true') {
+          this.energy = Math.min(100, this.energy + dt * 16);
+          if (Math.random() < dt * 2.5) this.spawnResidue(this.player.x, this.player.y);
+        } else if (this.player.form === 'prop') {
+          this.energy = Math.max(0, this.energy - dt * 5.5);
+          if (this.energy <= 1) {
+            this.player.form = 'human';
+            this.syncPlayerFormVisibility();
+            this.showToast('能量耗盡，物件擬態自動解除！', 'amber');
+            this.updateIdentityUI();
+          }
+        } else {
+          this.energy = Math.min(100, this.energy + dt * (this.mindVision ? 0.5 : 3.2));
+        }
+
+        this.updatePlayerMovement(dt, elapsed);
+
+        if (this.mode === 'town') {
+          this.updateTownNPCs(dt);
+          this.updateSearchlights(dt, elapsed);
+        } else {
+          this.updateLabScene(dt);
+        }
+
+        this.update3DFX(dt, elapsed);
+        this.findNearestInteractables();
+        this.updateCamera3D(dt);
+        this.updateHUD();
+      }
+
+      updateDayNightLighting3D() {
+        // 計算夜晚強度 0(陰天白晝) ~ 1(雨夜霓虹)
+        let night = 0;
+        if (this.time < 0.22) night = 1;
+        else if (this.time < 0.30) night = 1 - (this.time - 0.22) / 0.08;
+        else if (this.time > 0.68) night = Math.min(1, (this.time - 0.68) / 0.09);
+
+        const dayBg = new THREE.Color(0x465b73);
+        const duskBg = new THREE.Color(0x3a2f42);
+        const nightBg = new THREE.Color(0x0b1220);
+        const curBg = night < 0.5
+          ? dayBg.clone().lerp(duskBg, night * 2)
+          : duskBg.clone().lerp(nightBg, (night - 0.5) * 2);
+
+        this.scene.background.copy(curBg);
+        this.scene.fog.color.copy(curBg);
+        this.scene.fog.density = 0.011 + night * 0.008;
+        if (this.skyDome) this.skyDome.material.color.copy(curBg);
+
+        this.hemiLight.intensity = 0.92 - night * 0.55;
+        this.dirLight.intensity = 1.25 - night * 0.85;
+        this.dirLight.color.setHex(night > 0.55 ? 0x93c5fd : (night > 0.25 ? 0xfdba74 : 0xfff5e4));
+
+        // 路燈與體積光錐夜晚亮起，建築窗戶同步發光
+        const lampPower = 0.2 + night * 1.75;
+        for (const l of this.streetLampLights) l.intensity = lampPower;
+        const coneOpacity = 0.015 + night * 0.11;
+        for (const cMat of this.streetLampCones) cMat.opacity = coneOpacity;
+        const winGlow = 0.25 + night * 1.15;
+        for (const fMat of this.buildingFacadeMats) fMat.emissiveIntensity = winGlow;
+      }
+
+      updatePlayerMovement(dt, elapsed) {
+        // 鍵盤移動依據攝影機水平角度 camYaw 轉換，確保 W 永遠往前走
+        let inForward = 0, inRight = 0;
+        if (this.keys['w'] || this.keys['arrowup']) inForward += 1;
+        if (this.keys['s'] || this.keys['arrowdown']) inForward -= 1;
+        if (this.keys['d'] || this.keys['arrowright']) inRight += 1;
+        if (this.keys['a'] || this.keys['arrowleft']) inRight -= 1;
+
+        let dx = 0, dy = 0;
+        if (inForward !== 0 || inRight !== 0) {
+          this.player.moveTarget = null;
+          const sinY = Math.sin(this.camYaw);
+          const cosY = Math.cos(this.camYaw);
+          // 攝影機往前方向是 (-sinY, -cosY)，往右是 (cosY, -sinY)
+          dx = -sinY * inForward + cosY * inRight;
+          dy = -cosY * inForward - sinY * inRight;
+          const len = Math.hypot(dx, dy);
+          if (len > 0.001) { dx /= len; dy /= len; }
+        } else if (this.player.moveTarget) {
+          const tdx = this.player.moveTarget.x - this.player.x;
+          const tdy = this.player.moveTarget.y - this.player.y;
+          const dist = Math.hypot(tdx, tdy);
+          if (dist < 8) {
+            this.player.moveTarget = null;
+          } else {
+            dx = tdx / dist;
+            dy = tdy / dist;
+          }
+        }
+        const isSprinting = (this.keys['shift'] || false) && this.player.form === 'human';
+        const speedMult = this.player.form === 'true' ? 1.6 : (this.player.form === 'prop' ? 0.32 : (isSprinting ? 1.45 : 1.0));
+        const moveX = dx * this.player.speed * speedMult * dt;
+        const moveY = dy * this.player.speed * speedMult * dt;
+        const moving = Math.hypot(moveX, moveY) > 0.05;
+
+        const nextX = this.player.x + moveX;
+        const nextY = this.player.y + moveY;
+        if (!this.isBlocked(nextX, this.player.y)) this.player.x = nextX;
+        if (!this.isBlocked(this.player.x, nextY)) this.player.y = nextY;
+
+        // 同步 3D 位置、面向與步行/懸浮動畫
+        this.player.group.position.set(to3DX(this.player.x), 0, to3DZ(this.player.y));
+        if (moving) {
+          const targetRot = Math.atan2(dx, dy);
+          let diff = targetRot - this.player.facing;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          this.player.facing += diff * Math.min(1, dt * 12);
+          this.player.walkPhase += dt * (isSprinting ? 16 : 12);
+        }
+        this.player.group.rotation.y = this.player.facing;
+
+        // 人形雙腳與雙臂自然交替擺動
+        const hu = this.player.humanMesh.userData;
+        const swing = moving ? Math.sin(this.player.walkPhase) * 0.48 : 0;
+        hu.leftLeg.rotation.x = swing;
+        hu.rightLeg.rotation.x = -swing;
+        if (hu.leftArm && hu.rightArm) {
+          hu.leftArm.rotation.x = -swing * 0.78;
+          hu.rightArm.rotation.x = swing * 0.78;
+        }
+
+        // 外星真身懸浮旋轉動畫
+        if (this.player.form === 'true') {
+          const au = this.player.alienMesh.userData;
+          this.player.alienMesh.position.y = Math.sin(elapsed * 4.5) * 0.18 + 0.18;
+          au.orbitRing.rotation.z = elapsed * 2.5;
+        }
+
+        // 點擊尋路光環顯示
+        if (this.player.moveTarget) {
+          this.moveMarker.visible = true;
+          this.moveMarker.position.set(to3DX(this.player.moveTarget.x), 0.1, to3DZ(this.player.moveTarget.y));
+          this.moveMarker.scale.setScalar(1 + Math.sin(elapsed * 7) * 0.12);
+        } else {
+          this.moveMarker.visible = false;
+        }
+      }
+
+      isBlocked(x, y) {
+        const r = this.player.radius;
+        if (this.mode === 'lab') {
+          if (x < 85 || x > LAB_CONFIG.width - 70 || y < 95 || y > LAB_CONFIG.height - 85) return true;
+          const c = LAB_CONFIG.cellRect;
+          const inCellX = this.player.x < c.x + c.w;
+          const nextOutX = x + r > c.x + c.w;
+          if (!this.labState.doorOpen && inCellX && nextOutX) return true;
+          if (x < c.x + c.w + 8 && (y - r < c.y || y + r > c.y + c.h)) return true;
+          if (x - r < c.x) return true;
+          return false;
+        }
+        if (x < 40 || x > WORLD_W - 40 || y < 40 || y > WORLD_H - 40) return true;
+        for (const b of TOWN_BUILDINGS) {
+          if (b.isPlaza) continue;
+          if (x + r > b.x && x - r < b.x + b.w && y + r > b.y && y - r < b.y + b.h) return true;
+        }
+        return false;
+      }
+
+      animateNpcMesh(npc, dx, dy, moving, dt) {
+        if (!npc.mesh) return;
+        npc.mesh.position.set(to3DX(npc.x), 0, to3DZ(npc.y));
+        if (moving) {
+          npc.facing = Math.atan2(dx, dy);
+          npc.walkPhase += dt * 9.5;
+        }
+        npc.mesh.rotation.y = npc.facing;
+        const u = npc.mesh.userData;
+        const s = moving ? Math.sin(npc.walkPhase) * 0.42 : 0;
+        u.leftLeg.rotation.x = s;
+        u.rightLeg.rotation.x = -s;
+        if (u.leftArm && u.rightArm) {
+          u.leftArm.rotation.x = -s * 0.72;
+          u.rightArm.rotation.x = s * 0.72;
+        }
+      }
+
+      updateTownNPCs(dt) {
+        let doppelFound = false;
+
+        for (const npc of this.npcs) {
+          if (npc.headacheTimer > 0) npc.headacheTimer -= dt;
+          if (npc.rumorCooldown > 0) npc.rumorCooldown -= dt;
+
+          let target = (npc.nudgeTimer > 0 && npc.nudgeTarget) ? npc.nudgeTarget : npc.patrol[npc.patrolIdx];
+          if (npc.nudgeTimer > 0) npc.nudgeTimer -= dt;
+
+          let dx = 0, dy = 0, moving = false;
+          if (npc.waitTimer > 0) {
+            npc.waitTimer -= dt;
+          } else if (target) {
+            dx = target.x - npc.x;
+            dy = target.y - npc.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < 14) {
+              npc.waitTimer = 2.2 + Math.random() * 3.5;
+              if (npc.nudgeTimer <= 0) npc.patrolIdx = (npc.patrolIdx + 1) % npc.patrol.length;
+            } else {
+              const spd = npc.speed * (this.isNight() && !npc.isEnforcer ? 0.65 : 1.0);
+              let vx = (dx / dist) * spd;
+              let vy = (dy / dist) * spd;
+
+              // 行人自然間距推力（避免像機器人一樣扎堆重疊）
+              for (const other of this.npcs) {
+                if (other === npc) continue;
+                const sdx = npc.x - other.x;
+                const sdy = npc.y - other.y;
+                const sdist = Math.hypot(sdx, sdy);
+                if (sdist > 0.1 && sdist < 75) {
+                  const push = (75 - sdist) * 0.9;
+                  vx += (sdx / sdist) * push;
+                  vy += (sdy / sdist) * push;
+                }
+              }
+
+              const nx = npc.x + vx * dt;
+              const ny = npc.y + vy * dt;
+              if (!this.isBlocked(nx, npc.y)) npc.x = nx;
+              if (!this.isBlocked(npc.x, ny)) npc.y = ny;
+              moving = true;
+            }
+          }
+          this.animateNpcMesh(npc, dx, dy, moving, dt);
+
+          const pDist = Math.hypot(npc.x - this.player.x, npc.y - this.player.y);
+
+          // 1. 目擊外星真身
+          if (this.player.form === 'true' && pDist < 190) {
+            npc.suspicion = Math.min(100, npc.suspicion + dt * 55);
+            if (!npc.rumor) {
+              npc.rumor = '我看到一隻發光的外星怪物！！';
+              this.dispatchEvent('METRIC_CHANGE', { alert: 14, showFloat: true });
+              this.dispatchEvent('HABIT_RECORD', { habit: 'panic', amount: 1 });
+              this.showToast(`🚨 ${npc.name} 目擊了你的外星真身！`, 'red');
+              audio.playAlert();
+            }
+          }
+
+          // 2. 本尊撞見分身
+          if (this.player.form === 'human' && this.player.disguiseId === npc.id && pDist < 240) {
+            doppelFound = true;
+            if (pDist < 145) {
+              npc.suspicion = 100;
+              if (npc.rumorCooldown <= 0) {
+                npc.rumorCooldown = 6;
+                npc.rumor = '剛剛有另一個長得跟我一模一樣的人！！';
+                this.dispatchEvent('METRIC_CHANGE', { alert: 18, showFloat: true });
+                this.dispatchEvent('HABIT_RECORD', { habit: 'panic', amount: 1 });
+                this.showToast(`😱 本尊撞見分身！${npc.name} 尖叫引爆全鎮警戒！`, 'red');
+                audio.playAlert();
+              }
+            }
+          }
+
+          // 3. 技術線偵測儀掃到能量殘留
+          if (npc.canScanResidue) {
+            for (const r of this.residues) {
+              if (!r.scanned && Math.hypot(npc.x - r.x, npc.y - r.y) < 95) {
+                r.scanned = true;
+                npc.rumor = '偵測儀掃到不明外星能量殘留！';
+                this.dispatchEvent('METRIC_CHANGE', { alert: 6, showFloat: true });
+                this.spawnFloatText(npc.x, npc.y, '📡 掃到異常能量殘留！', '#fbbf24');
+              }
+            }
+          }
+
+          // 4. 高警戒逮捕
+          if (npc.isEnforcer && this.alert >= 75 && this.player.form !== 'prop' && pDist < 58) {
+            if (this.player.disguiseFaction !== 'authority' || this.player.form === 'true' || npc.isAgent) {
+              this.alert = 100;
+              this.checkRouteOutcomes();
+              return;
+            }
+          }
+        }
+
+        // 5. 謠言圖結構擴散
+        for (let i = 0; i < this.npcs.length; i++) {
+          const a = this.npcs[i];
+          if (!a.rumor || a.rumorCooldown > 0) continue;
+          for (let j = 0; j < this.npcs.length; j++) {
+            if (i === j) continue;
+            const b = this.npcs[j];
+            if (b.rumor) continue;
+            const d = Math.hypot(a.x - b.x, a.y - b.y);
+            const spreadDist = (a.isGossipHub || b.isGossipHub) ? 130 : 75;
+            if (d < spreadDist) {
+              b.rumor = a.rumor;
+              b.suspicion = Math.min(100, b.suspicion + (a.isGossipHub ? 24 : 14));
+              a.rumorCooldown = a.isGossipHub ? 4 : 8;
+              b.rumorCooldown = 5;
+              this.dispatchEvent('RUMOR_SPREAD', { from: a, to: b, text: a.rumor });
+              this.dispatchEvent('METRIC_CHANGE', { alert: a.isGossipHub ? 4 : 2 });
+              break;
+            }
+          }
+        }
+
+        if (doppelFound !== this.doppelgangerActive) {
+          this.doppelgangerActive = doppelFound;
+          document.getElementById('doppelWarning').classList.toggle('hidden', !doppelFound);
+        }
+      }
+
+      updateSearchlights(dt, elapsed) {
+        const active = this.isNight();
+        for (const s of this.searchlights) {
+          s.pivot.visible = active;
+          if (!active) continue;
+          s.angle = s.baseAngle + Math.sin(elapsed * s.speed) * s.sweep;
+          s.pivot.rotation.y = -s.angle;
+
+          if (this.player.form === 'prop' || this.player.disguiseFaction === 'authority') continue;
+          const dx = this.player.x - s.x;
+          const dy = this.player.y - s.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < s.range) {
+            const pAngle = Math.atan2(dy, dx);
+            let diff = Math.abs(pAngle - s.angle);
+            if (diff > Math.PI) diff = 2 * Math.PI - diff;
+            if (diff < 0.28) {
+              this.dispatchEvent('METRIC_CHANGE', { alert: dt * 16 });
+              if (Math.random() < dt * 2) {
+                this.spawnFloatText(this.player.x, this.player.y, '🔦 宵禁探照燈鎖定！', '#ef4444');
+              }
+            }
+          }
+        }
+      }
+
+      updateLabScene(dt) {
+        for (const npc of this.labNpcs) {
+          if (npc.headacheTimer > 0) npc.headacheTimer -= dt;
+          const target = npc.patrol[npc.patrolIdx];
+          let dx = 0, dy = 0, moving = false;
+          if (npc.waitTimer > 0) {
+            npc.waitTimer -= dt;
+          } else if (target) {
+            dx = target.x - npc.x;
+            dy = target.y - npc.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < 8) {
+              npc.waitTimer = 1.2;
+              npc.patrolIdx = (npc.patrolIdx + 1) % npc.patrol.length;
+            } else {
+              npc.x += (dx / dist) * npc.speed * dt;
+              npc.y += (dy / dist) * npc.speed * dt;
+              moving = true;
+            }
+          }
+          this.animateNpcMesh(npc, dx, dy, moving, dt);
+
+          if (this.labState.doorOpen && npc.isEnforcer && this.player.x > LAB_CONFIG.cellRect.x + LAB_CONFIG.cellRect.w) {
+            const pDist = Math.hypot(npc.x - this.player.x, npc.y - this.player.y);
+            const disguisedSafely = this.player.form === 'prop' || this.player.disguiseId === 'lab_intern' || this.player.disguiseId === 'lab_chief';
+            if (pDist < 120 && !disguisedSafely) {
+              this.player.x = 220;
+              this.player.y = 335;
+              this.player.moveTarget = null;
+              audio.playAlert();
+              this.showToast('🚨 被守衛抓回收容室！請變身成「實習生」或「擬態推車」再溜過去！', 'red');
+            }
+          }
+        }
+
+        const ex = LAB_CONFIG.exitRect;
+        if (this.player.x > ex.x && this.player.x < ex.x + ex.w && this.player.y > ex.y && this.player.y < ex.y + ex.h) {
+          this.returnToTownFromLab('escape');
+        }
+      }
+
+      update3DFX(dt, elapsed) {
+        // 3D 細雨動畫（僅在小鎮戶外且開啟雨天時顯示，永遠跟隨視角範圍循環）
+        if (this.rainLines) {
+          const showRain = this.rainEnabled && this.mode === 'town';
+          this.rainLines.visible = showRain;
+          if (showRain) {
+            this.rainLines.position.set(this.camLookAt.x, 0, this.camLookAt.z);
+            const posAttr = this.rainLines.geometry.attributes.position;
+            const arr = posAttr.array;
+            const fall = dt * 26;
+            for (let i = 0; i < this.rainCount; i++) {
+              const idx = i * 6;
+              arr[idx + 1] -= fall;
+              arr[idx + 4] -= fall;
+              if (arr[idx + 1] < 0) {
+                const topY = 18 + Math.random() * 6;
+                arr[idx + 1] = topY;
+                arr[idx + 4] = topY - 0.95;
+              }
+            }
+            posAttr.needsUpdate = true;
+          }
+        }
+
+        // 警局警燈旋轉
+        if (this.policeBeacon) this.policeBeacon.rotation.y = elapsed * 5.5;
+
+        // 噴水池粒子動畫
+        for (const p of this.fountainParticles) {
+          const t = (elapsed * 1.6 + p.phase) % 1;
+          const r = 0.25 + t * 1.45;
+          const y = 1.85 + Math.sin(t * Math.PI) * 1.15 - t * 1.2;
+          p.mesh.position.set(p.cx + Math.cos(p.angle) * r, Math.max(0.55, y), p.cz + Math.sin(p.angle) * r);
+        }
+
+        // 互動設施浮動晶體
+        for (const sb of this.stationBeacons) {
+          sb.mesh.rotation.y = elapsed * 1.8;
+          sb.mesh.position.y = sb.baseY + Math.sin(elapsed * 3) * 0.16;
+        }
+
+        // 紫色能量殘留消退
+        for (let i = this.residues.length - 1; i >= 0; i--) {
+          const r = this.residues[i];
+          r.life -= dt;
+          r.mesh.material.opacity = Math.max(0, (r.life / r.maxLife) * 0.7);
+          r.mesh.position.y = 0.28 + Math.sin(elapsed * 4 + i) * 0.1;
+          if (r.life <= 0) {
+            this.fxGroup.remove(r.mesh);
+            this.residues.splice(i, 1);
+          }
+        }
+
+        // 謠言拋物線光球
+        for (let i = this.rumorWaves.length - 1; i >= 0; i--) {
+          const w = this.rumorWaves[i];
+          w.progress += dt * 1.35;
+          const t = Math.min(1, w.progress);
+          const cx = w.x1 + (w.x2 - w.x1) * t;
+          const cz = w.z1 + (w.z2 - w.z1) * t;
+          const cy = 2.0 + Math.sin(t * Math.PI) * 2.4;
+          w.mesh.position.set(cx, cy, cz);
+          if (w.progress >= 1) {
+            this.fxGroup.remove(w.mesh);
+            this.rumorWaves.splice(i, 1);
+          }
+        }
+
+        // 讀心擴散波紋
+        for (let i = this.scanWaves.length - 1; i >= 0; i--) {
+          const s = this.scanWaves[i];
+          s.scale += dt * 20;
+          s.alpha = Math.max(0, 1 - s.scale / s.maxScale);
+          s.mesh.scale.setScalar(s.scale);
+          s.mesh.material.opacity = s.alpha;
+          if (s.alpha <= 0.02) {
+            this.fxGroup.remove(s.mesh);
+            this.scanWaves.splice(i, 1);
+          }
+        }
+
+        // 飄浮文字壽命
+        for (let i = this.floatTexts.length - 1; i >= 0; i--) {
+          const f = this.floatTexts[i];
+          f.y3d += dt * 1.6;
+          f.life -= dt;
+          if (f.life <= 0) this.floatTexts.splice(i, 1);
+        }
+      }
+
+      findNearestInteractables() {
+        const npcList = this.mode === 'lab' ? this.labNpcs : this.npcs;
+        const npcRange = this.mode === 'lab' ? 165 : 135;
+
+        let bestNpc = null;
+        let bestNpcDist = npcRange;
+        for (const n of npcList) {
+          const d = Math.hypot(n.x - this.player.x, n.y - this.player.y);
+          if (d < bestNpcDist) {
+            bestNpcDist = d;
+            bestNpc = n;
+          }
+        }
+        this.nearestNpc = bestNpc;
+
+        let bestStation = null;
+        if (this.mode === 'lab') {
+          const d = Math.hypot(LAB_CONFIG.consolePos.x - this.player.x, LAB_CONFIG.consolePos.y - this.player.y);
+          if (d < 95) {
+            bestStation = { id: 'lab_console', name: '測試台', x: LAB_CONFIG.consolePos.x, y: LAB_CONFIG.consolePos.y };
+          }
+        } else {
+          let bestStDist = 95;
+          for (const st of TOWN_STATIONS) {
+            const d = Math.hypot(st.x - this.player.x, st.y - this.player.y);
+            if (d < bestStDist) {
+              bestStDist = d;
+              bestStation = st;
+            }
+          }
+        }
+        this.nearestStation = bestStation;
+
+        // 更新底部按鈕啟用與提示狀態
+        const btnProbe = document.getElementById('btnDeepProbe');
+        const btnInteract = document.getElementById('btnInteract');
+        const btnMimic = document.getElementById('btnMimicNpc');
+        const interactLabel = document.getElementById('interactLabel');
+
+        btnProbe.disabled = !this.nearestNpc;
+        btnMimic.disabled = !this.nearestNpc;
+        btnInteract.disabled = !this.nearestNpc && !this.nearestStation;
+
+        if (this.nearestStation) {
+          interactLabel.textContent = this.mode === 'lab' ? '測試裝弱' : '互動設施';
+        } else {
+          interactLabel.textContent = '對話操弄';
+        }
+
+        btnInteract.classList.toggle('pulse-ring', Boolean(this.nearestStation || this.nearestNpc));
+
+        // 3D 選取指示光環跟隨最近目標
+        if (this.selectRing) {
+          const target = this.nearestStation || this.nearestNpc;
+          if (target) {
+            this.selectRing.visible = true;
+            this.selectRing.position.set(to3DX(target.x), 0.08, to3DZ(target.y));
+          } else {
+            this.selectRing.visible = false;
+          }
+        }
+      }
+
+      updateCamera3D(dt) {
+        // 平滑追蹤玩家位置（電影越肩模式略微抬高焦點至肩膀高度）
+        const tx = to3DX(this.player.x);
+        const ty = this.cameraPreset === 'cinematic' ? 1.85 : 1.1;
+        const tz = to3DZ(this.player.y);
+        const lerpF = Math.min(1, dt * 8);
+        this.camLookAt.x += (tx - this.camLookAt.x) * lerpF;
+        this.camLookAt.y += (ty - this.camLookAt.y) * lerpF;
+        this.camLookAt.z += (tz - this.camLookAt.z) * lerpF;
+
+        // 球座標轉換攝影機位置（支援使用者滑鼠拖曳改變角度與滾輪縮放）
+        const horiz = Math.cos(this.camPitch) * this.camDist;
+        const camX = this.camLookAt.x + Math.sin(this.camYaw) * horiz;
+        const camY = Math.max(1.2, this.camLookAt.y + Math.sin(this.camPitch) * this.camDist);
+        const camZ = this.camLookAt.z + Math.cos(this.camYaw) * horiz;
+
+        this.camera.position.set(camX, camY, camZ);
+        this.camera.lookAt(this.camLookAt);
+
+        // 讓天空球與方向光陰影範圍跟著玩家移動
+        if (this.skyDome) this.skyDome.position.copy(this.camLookAt);
+        this.dirLight.position.set(this.camLookAt.x + 24, 42, this.camLookAt.z + 22);
+        this.dirLight.target.position.copy(this.camLookAt);
+      }
+
+      toggleCameraPreset() {
+        if (this.cameraPreset === 'cinematic') {
+          this.cameraPreset = 'tactical';
+          this.camPitch = 0.84;
+          this.camDist = 25;
+          document.getElementById('camModeText').textContent = '戰術俯瞰';
+          this.showToast('🎥 切換為「戰術俯瞰」視角，方便掌握全鎮動向。', 'teal');
+        } else {
+          this.cameraPreset = 'cinematic';
+          this.camPitch = 0.36;
+          this.camDist = 13.5;
+          document.getElementById('camModeText').textContent = '越肩視角';
+          this.showToast('🎬 切換為「電影越肩」寫實視角！拖曳滑鼠可環繞街景。', 'amber');
+        }
+      }
+
+      getWitnesses(radius, excludeId) {
+        const list = this.mode === 'lab' ? this.labNpcs : this.npcs;
+        return list.filter(n => n.id !== excludeId && Math.hypot(n.x - this.player.x, n.y - this.player.y) < radius);
+      }
+
+      spawnResidue(x, y) {
+        const orb = new THREE.Mesh(
+          new THREE.SphereGeometry(0.32, 10, 10),
+          new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.7 })
+        );
+        orb.position.set(to3DX(x), 0.28, to3DZ(y));
+        this.fxGroup.add(orb);
+        this.residues.push({ x, y, life: 12, maxLife: 12, scanned: false, mesh: orb });
+      }
+
+      spawnFloatText(x, y, text, color = '#5eead4', y3d = 2.9) {
+        this.floatTexts.push({ x3d: to3DX(x), y3d, z3d: to3DZ(y), text, color, life: 1.9 });
+      }
+
+      isNight() {
+        return this.time < 0.22 || this.time > 0.68;
+      }
+
+      // ==================== 8. 3D 渲染與 2D 世界標籤投影 ====================
+      projectToScreen(x3d, y3d, z3d) {
+        const v = new THREE.Vector3(x3d, y3d, z3d);
+        v.project(this.camera);
+        if (v.z > 1) return null; // 在攝影機後方
+        return {
+          x: (v.x * 0.5 + 0.5) * this.viewW,
+          y: (-v.y * 0.5 + 0.5) * this.viewH
+        };
+      }
+
+      render() {
+        this.renderer.render(this.scene, this.camera);
+        this.renderProjectedLabels();
+        this.renderMinimap();
+      }
+
+      /**
+       * 繪製 GTA 風格街區即時雷達小地圖（顯示建築、道路、玩家朝向與分散在各街區的鎮民）
+       */
+      renderMinimap() {
+        const ctx = this.minimapCtx;
+        if (!ctx) return;
+        const cw = this.minimapCanvas.width;
+        const ch = this.minimapCanvas.height;
+        const mapW = this.mode === 'lab' ? LAB_CONFIG.width : WORLD_W;
+        const mapH = this.mode === 'lab' ? LAB_CONFIG.height : WORLD_H;
+        const sx = cw / mapW;
+        const sy = ch / mapH;
+
+        ctx.clearRect(0, 0, cw, ch);
+        ctx.fillStyle = this.mode === 'lab' ? '#0f172a' : '#111b27';
+        ctx.fillRect(0, 0, cw, ch);
+
+        if (this.mode === 'town') {
+          // 繪製主幹道網
+          ctx.fillStyle = '#243244';
+          ctx.fillRect(0, 945 * sy, cw, 110 * sy);
+          ctx.fillRect(1445 * sx, 0, 110 * sx, ch);
+          ctx.fillRect(110 * sx, 390 * sy, 2780 * sx, 75 * sy);
+          ctx.fillRect(110 * sx, 1535 * sy, 2780 * sx, 75 * sy);
+          ctx.fillRect(630 * sx, 110 * sy, 75 * sx, 1780 * sy);
+          ctx.fillRect(2295 * sx, 110 * sy, 75 * sx, 1780 * sy);
+
+          // 繪製各街區建築
+          for (const b of TOWN_BUILDINGS) {
+            ctx.fillStyle = b.isPlaza ? 'rgba(56, 189, 248, 0.25)' : '#334155';
+            ctx.fillRect(b.x * sx, b.y * sy, b.w * sx, b.h * sy);
+            ctx.strokeStyle = b.isPlaza ? 'rgba(56, 189, 248, 0.55)' : 'rgba(148, 163, 184, 0.35)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(b.x * sx, b.y * sy, b.w * sx, b.h * sy);
+          }
+
+          // 繪製互動設施黃藍方點
+          for (const st of TOWN_STATIONS) {
+            ctx.fillStyle = '#38bdf8';
+            ctx.fillRect(st.x * sx - 2, st.y * sy - 2, 4, 4);
+          }
+        } else {
+          // 地下實驗室小地圖
+          const c = LAB_CONFIG.cellRect;
+          ctx.strokeStyle = this.labState.doorOpen ? '#34d399' : '#f43f5e';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(c.x * sx, c.y * sy, c.w * sx, c.h * sy);
+          const ex = LAB_CONFIG.exitRect;
+          ctx.fillStyle = 'rgba(34, 197, 94, 0.45)';
+          ctx.fillRect(ex.x * sx, ex.y * sy, ex.w * sx, ex.h * sy);
+        }
+
+        // 繪製分散的 NPC 點位（依派系著色）
+        const list = this.mode === 'lab' ? this.labNpcs : this.npcs;
+        for (const n of list) {
+          const fac = FACTIONS[n.faction] || FACTIONS.citizen;
+          ctx.beginPath();
+          ctx.arc(n.x * sx, n.y * sy, n.isAgent ? 3.2 : 2.3, 0, Math.PI * 2);
+          ctx.fillStyle = n.rumor ? '#fb7185' : fac.color;
+          ctx.fill();
+        }
+
+        // 繪製玩家位置與當前攝影機視野方向
+        const px = this.player.x * sx;
+        const py = this.player.y * sy;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(-this.camYaw);
+        ctx.fillStyle = 'rgba(94, 234, 212, 0.25)';
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(-10, -18);
+        ctx.lineTo(10, -18);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        ctx.beginPath();
+        ctx.arc(px, py, 3.6, 0, Math.PI * 2);
+        ctx.fillStyle = this.player.form === 'true' ? '#c084fc' : '#5eead4';
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+
+      renderProjectedLabels() {
+        const fragments = [];
+        const npcList = this.mode === 'lab' ? this.labNpcs : this.npcs;
+
+        // 1. 建築或重要設施名稱標籤（只顯示中近距離街區，保持電影視野乾淨）
+        if (this.mode === 'town') {
+          for (const b of TOWN_BUILDINGS) {
+            const bDist = Math.hypot((b.x + b.w / 2) - this.player.x, (b.y + b.h / 2) - this.player.y);
+            if (bDist > 920) continue;
+            const pos = this.projectToScreen(to3DX(b.x + b.w / 2), b.isPlaza ? 2.8 : b.height + 1.4, to3DZ(b.y + b.h / 2));
+            if (!pos || pos.x < -80 || pos.x > this.viewW + 80 || pos.y < -40 || pos.y > this.viewH + 40) continue;
+            fragments.push(`<div class="world-tag px-2 py-0.5 rounded-md bg-slate-900/75 border border-slate-600/50 text-[11px] font-bold text-slate-200" style="left:${pos.x}px;top:${pos.y}px">${b.icon} ${b.name}</div>`);
+          }
+          for (const st of TOWN_STATIONS) {
+            const dist = Math.hypot(st.x - this.player.x, st.y - this.player.y);
+            if (dist > 340) continue;
+            const pos = this.projectToScreen(to3DX(st.x), 2.7, to3DZ(st.y));
+            if (!pos) continue;
+            const hi = this.nearestStation && this.nearestStation.id === st.id;
+            fragments.push(`<div class="world-tag px-2 py-0.5 rounded-md ${hi ? 'bg-teal-900/95 border-teal-400 text-teal-200' : 'bg-slate-900/75 border-slate-600 text-slate-300'} border text-[10px] font-bold" style="left:${pos.x}px;top:${pos.y}px">${st.icon} ${st.name}${hi ? ' [F]' : ''}</div>`);
+          }
+        } else {
+          // 實驗室測試台與逃生電梯標籤
+          const conPos = this.projectToScreen(to3DX(LAB_CONFIG.consolePos.x), 2.3, to3DZ(LAB_CONFIG.consolePos.y));
+          if (conPos) {
+            fragments.push(`<div class="world-tag px-2 py-0.5 rounded-md bg-amber-950/90 border border-amber-400 text-amber-200 text-[11px] font-bold" style="left:${conPos.x}px;top:${conPos.y}px">🖥️ ${this.labState.playedDumb ? '已藏拙完成' : '測試台 [F 裝弱]'}</div>`);
+          }
+          const ex = LAB_CONFIG.exitRect;
+          const exPos = this.projectToScreen(to3DX(ex.x + ex.w / 2), 2.6, to3DZ(ex.y + ex.h / 2));
+          if (exPos) {
+            fragments.push(`<div class="world-tag px-2.5 py-1 rounded-lg bg-emerald-950/90 border border-emerald-400 text-emerald-200 text-xs font-black" style="left:${exPos.x}px;top:${exPos.y}px">🚪 地表電梯（越獄出口）</div>`);
+          }
+        }
+
+        // 2. NPC 名牌與讀心內心 OS 氣泡（拉近顯示距離，避免遠方重疊雜亂）
+        for (const npc of npcList) {
+          const dist = Math.hypot(npc.x - this.player.x, npc.y - this.player.y);
+          if (dist > 380) continue;
+
+          const headPos = this.projectToScreen(to3DX(npc.x), 2.85, to3DZ(npc.y));
+          if (!headPos || headPos.x < -100 || headPos.x > this.viewW + 100 || headPos.y < -60 || headPos.y > this.viewH + 60) continue;
+
+          const fac = FACTIONS[npc.faction] || FACTIONS.citizen;
+          const isNear = this.nearestNpc && this.nearestNpc.id === npc.id;
+          const statusTag = npc.headacheTimer > 0 ? ' 💢' : (npc.rumor ? ' 🗣️' : (this.probedNpcs.has(npc.id) ? ' ✓' : ''));
+          const susTxt = npc.suspicion > 15 ? ` <span class="text-rose-400">${Math.round(npc.suspicion)}%</span>` : '';
+
+          fragments.push(
+            `<div class="world-tag px-2 py-0.5 rounded-md ${isNear ? 'bg-slate-900/95 border-amber-400' : 'bg-slate-950/80 border-slate-700/80'} border text-[11px] font-bold text-slate-100" style="left:${headPos.x}px;top:${headPos.y}px">` +
+            `<span style="color:${fac.color}">●</span> ${npc.avatar} ${npc.name}${statusTag}${susTxt}</div>`
+          );
+
+          // 讀心視野氣泡 / 頭痛 / 謠言氣泡
+          const showMind = this.mindVision && dist < 275;
+          let bubbleText = '';
+          let bubbleCls = '';
+          if (showMind) {
+            const jammed = this.mode === 'town' && this.countermeasures.has('jammer') && npc.faction === 'authority' && !npc.jamBypassed;
+            bubbleText = jammed ? `⚡ [干擾] ${npc.fakeThought || '一切正常'}` : `💭 ${npc.thought}`;
+            bubbleCls = jammed
+              ? 'bg-amber-950/95 border-amber-400 text-amber-100'
+              : 'bg-teal-950/95 border-teal-400 text-teal-100';
+          } else if (npc.headacheTimer > 0) {
+            bubbleText = '💢 頭突然好痛…剛剛那個人怪怪的';
+            bubbleCls = 'bg-rose-950/95 border-rose-400 text-rose-100';
+          } else if (npc.rumor && dist < 240) {
+            bubbleText = `🗣️ ${npc.rumor}`;
+            bubbleCls = 'bg-purple-950/90 border-rose-400 text-rose-100';
+          }
+
+          if (bubbleText) {
+            fragments.push(
+              `<div class="world-bubble px-2.5 py-1 rounded-xl border text-[11px] font-bold ${bubbleCls}" style="left:${headPos.x}px;top:${headPos.y - 26}px">${bubbleText}</div>`
+            );
+          }
+        }
+
+        // 3. 飄浮數值文字
+        for (const f of this.floatTexts) {
+          const p = this.projectToScreen(f.x3d, f.y3d, f.z3d);
+          if (!p) continue;
+          const opacity = Math.min(1, f.life);
+          fragments.push(`<div class="world-float text-xs sm:text-sm" style="left:${p.x}px;top:${p.y}px;color:${f.color};opacity:${opacity}">${f.text}</div>`);
+        }
+
+        this.labelsLayer.innerHTML = fragments.join('');
+      }
+
+      // ==================== 9. UI 同步更新 ====================
+      updateHUD() {
+        const alertRound = Math.round(this.alert);
+        const techRound = Math.round(this.tech);
+        const energyRound = Math.round(this.energy);
+
+        document.getElementById('alertVal').textContent = `${alertRound}%`;
+        document.getElementById('alertBar').style.width = `${alertRound}%`;
+        document.getElementById('techVal').textContent = `${techRound}%`;
+        document.getElementById('techBar').style.width = `${techRound}%`;
+        document.getElementById('energyVal').textContent = `${energyRound}`;
+        document.getElementById('energyBar').style.width = `${energyRound}%`;
+
+        if (this.mode === 'lab') {
+          document.getElementById('timeDisplay').textContent = 'SECTOR-B · 3D 收容室';
+        } else {
+          const totalMin = Math.floor(this.time * 24 * 60);
+          const hh = String(Math.floor(totalMin / 60)).padStart(2, '0');
+          const mm = String(totalMin % 60).padStart(2, '0');
+          document.getElementById('timeDisplay').textContent = `DAY ${this.day} · ${this.isNight() ? '夜晚' : '白天'} ${hh}:${mm}`;
+          document.getElementById('sceneIcon').className = this.isNight()
+            ? 'fa-solid fa-moon text-indigo-300 text-sm'
+            : 'fa-solid fa-sun text-amber-300 text-sm';
+        }
+
+        const routeEl = document.getElementById('routeText');
+        if (this.mode === 'lab') routeEl.textContent = '被統治線（反殺中）';
+        else if (this.tech >= 45 && this.alert < 45) routeEl.textContent = '滑向：和平合作線';
+        else if (this.blackmailScore >= 1 || (this.tech >= 45 && this.alert >= 45)) routeEl.textContent = '滑向：暗中統治線';
+        else if (this.alert >= 65) routeEl.textContent = '危險：逼近圍捕收容';
+        else routeEl.textContent = '潛伏平衡期';
+      }
+
+      updateSceneUI() {
+        const badge = document.getElementById('sceneBadge');
+        const title = document.getElementById('sceneTitle');
+        if (this.mode === 'lab') {
+          badge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-xl bg-rose-950/90 border border-rose-500/50';
+          title.textContent = '3D 地下收容實驗室';
+          title.className = 'text-xs sm:text-sm font-black tracking-wide text-rose-200';
+          document.getElementById('sceneIcon').className = 'fa-solid fa-flask text-rose-400 text-sm';
+        } else {
+          badge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-xl bg-teal-950/80 border border-teal-500/40';
+          title.textContent = '3D 迷霧小鎮';
+          title.className = 'text-xs sm:text-sm font-black tracking-wide text-teal-200';
+        }
+        this.updateObjectiveUI();
+      }
+
+      updateObjectiveUI() {
+        const el = document.getElementById('objectiveText');
+        if (this.mode === 'lab') {
+          el.textContent = !this.labState.doorOpen
+            ? '先到「測試台」按 [F] 裝弱調離守衛，再隔著玻璃對「實習生」深度讀心收買開門，或讀心「主管」進行技術綁架！'
+            : '雷射門已開！快對「實習生」按 [Q] 擬態變身（或按 [R] 擬態推車），穿過守衛抵達右側「地表電梯」！';
+        } else if (this.secrets.size === 0) {
+          el.textContent = '拖曳畫面可旋轉 3D 視角！靠近鎮民按「讀心視野」偷看內心，按「深度讀心」收集秘密。';
+        } else if (this.tech < 40 && this.blackmailScore === 0) {
+          el.textContent = '收集到秘密了！按「對話操弄」勒索權貴走向【暗中統治】，或向技術線釋出外星科技走向【和平合作】。';
+        } else {
+          el.textContent = '推高科技依賴至 80%（低警戒）達成和平合作，或集齊把柄達成暗中統治；警戒 100% 將進入實驗室反殺！';
+        }
+      }
+
+      updateIdentityUI() {
+        const p = this.player;
+        document.getElementById('identityAvatar').textContent = p.form === 'true' ? '👽' : (p.form === 'prop' ? p.propIcon : p.disguiseAvatar);
+        document.getElementById('identityName').textContent = p.form === 'true' ? '外星原生型態' : (p.form === 'prop' ? (this.mode === 'lab' ? '3D 實驗推車擬態' : '3D 盆栽擬態中') : p.disguiseName);
+        const tag = document.getElementById('formTag');
+        if (p.form === 'true') {
+          tag.textContent = '外星真身';
+          tag.className = 'px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-purple-900/90 text-purple-200 border border-purple-400/50';
+        } else if (p.form === 'prop') {
+          tag.textContent = '隱匿竊聽';
+          tag.className = 'px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-900/90 text-emerald-200 border border-emerald-400/50';
+        } else {
+          tag.textContent = '人類偽裝';
+          tag.className = 'px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-teal-900/90 text-teal-300 border border-teal-500/40';
+        }
+        document.getElementById('propLabel').textContent = p.form === 'prop' ? '解除物件' : (this.mode === 'lab' ? '擬態推車' : '擬態盆栽');
+        document.getElementById('trueFormLabel').textContent = p.form === 'true' ? '收斂真身' : '外星真身';
+      }
+
+      renderAIBadges() {
+        const box = document.getElementById('aiBadges');
+        box.innerHTML = '';
+        const labels = {
+          curfew:      { text: 'AI反制：3D宵禁探照燈', cls: 'bg-amber-950/90 border-amber-500/50 text-amber-300' },
+          jammer:      { text: 'AI反制：腦波干擾器', cls: 'bg-purple-950/90 border-purple-500/50 text-purple-300' },
+          agent:       { text: 'AI反制：外部特工進駐', cls: 'bg-rose-950/90 border-rose-500/50 text-rose-300' },
+          blackmarket: { text: 'AI反制：科技黑市內鬥', cls: 'bg-cyan-950/90 border-cyan-500/50 text-cyan-300' }
+        };
+        for (const c of this.countermeasures) {
+          const info = labels[c];
+          if (!info) continue;
+          const span = document.createElement('span');
+          span.className = `px-2 py-1 rounded-lg border text-[10px] font-bold ${info.cls}`;
+          span.textContent = info.text;
+          box.appendChild(span);
+        }
+      }
+
+      updateIntelDrawer() {
+        document.getElementById('secretCountBadge').textContent = this.secrets.size;
+        document.getElementById('secretDrawerCount').textContent = `${this.secrets.size} / 8`;
+
+        const listEl = document.getElementById('secretsList');
+        if (this.secrets.size === 0) {
+          listEl.innerHTML = '<div class="text-slate-500 italic py-1">尚未透過「深度讀心」取得任何秘密...</div>';
+        } else {
+          listEl.innerHTML = '';
+          const allT = [...NPC_TEMPLATES, ...this.labNpcs];
+          for (const sid of this.secrets) {
+            const match = allT.find(n => n.secretId === sid);
+            if (!match) continue;
+            const div = document.createElement('div');
+            div.className = 'bg-slate-800/80 border border-teal-500/30 rounded-xl p-2';
+            div.innerHTML = `<div class="font-bold text-teal-300">🔑 ${match.secretTitle}</div><div class="text-slate-300 text-[11px] mt-0.5">${match.secretDesc}</div>`;
+            listEl.appendChild(div);
+          }
+        }
+
+        const aiBox = document.getElementById('aiHabitBars');
+        const rows = [
+          { name: '夜間偷電破壞（門檻 2 → 宵禁）', val: this.habits.nightSabotage, max: 2, color: 'bg-amber-400' },
+          { name: '讀心勒索權貴（門檻 4 → 干擾）', val: this.habits.deepSocial, max: 4, color: 'bg-purple-400' },
+          { name: '暴露引發恐慌（門檻 2 → 特工）', val: this.habits.panic, max: 2, color: 'bg-rose-400' },
+          { name: '外星科技釋出（門檻 2 → 黑市）', val: this.habits.techFlood, max: 2, color: 'bg-teal-400' }
+        ];
+        aiBox.innerHTML = rows.map(r => {
+          const pct = Math.min(100, Math.round((r.val / r.max) * 100));
+          return `<div><div class="flex justify-between text-slate-300 mb-0.5"><span>${r.name}</span><span class="font-mono-tech">${r.val}/${r.max}</span></div><div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div class="h-full ${r.color}" style="width:${pct}%"></div></div></div>`;
+        }).join('');
+
+        this.updateObjectiveUI();
+      }
+
+      addLog(text) {
+        const log = document.getElementById('eventLog');
+        const div = document.createElement('div');
+        div.textContent = `• ${text}`;
+        log.prepend(div);
+        while (log.children.length > 18) log.removeChild(log.lastChild);
+      }
+
+      showToast(message, tone = 'teal') {
+        const container = document.getElementById('toastContainer');
+        const div = document.createElement('div');
+        const styles = {
+          teal: 'bg-teal-950/95 border-teal-400 text-teal-100',
+          amber: 'bg-amber-950/95 border-amber-400 text-amber-100',
+          red: 'bg-rose-950/95 border-rose-400 text-rose-100',
+          purple: 'bg-purple-950/95 border-purple-400 text-purple-100'
+        };
+        div.className = `toast-anim px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-bold shadow-xl text-center ${styles[tone] || styles.teal}`;
+        div.textContent = message;
+        container.appendChild(div);
+        setTimeout(() => div.remove(), 3500);
+      }
+
+      showEndingModal({ icon, tag, title, desc, continueLabel, onContinue }) {
+        document.getElementById('endingIcon').textContent = icon;
+        document.getElementById('endingTag').textContent = tag;
+        document.getElementById('endingTitle').textContent = title;
+        document.getElementById('endingDesc').textContent = desc;
+        document.getElementById('endingStats').innerHTML = `
+          <div><div class="text-slate-400">經過天數</div><div class="text-base font-black text-white font-mono-tech">DAY ${this.day}</div></div>
+          <div><div class="text-slate-400">破解秘密</div><div class="text-base font-black text-teal-400 font-mono-tech">${this.secrets.size}</div></div>
+          <div><div class="text-slate-400">AI 反制數</div><div class="text-base font-black text-amber-400 font-mono-tech">${this.countermeasures.size}</div></div>
+        `;
+        const contBtn = document.getElementById('endingContinueBtn');
+        if (continueLabel && onContinue) {
+          contBtn.classList.remove('hidden');
+          document.getElementById('endingContinueText').textContent = continueLabel;
+          contBtn.onclick = onContinue;
+        } else {
+          contBtn.classList.add('hidden');
+        }
+        document.getElementById('endingModal').classList.remove('hidden');
+      }
+
+      // ==================== 10. 輸入事件、3D 視角旋轉與視窗自適應 ====================
+      resize() {
+        const rect = this.canvas.parentElement.getBoundingClientRect();
+        this.viewW = Math.max(320, rect.width);
+        this.viewH = Math.max(240, rect.height);
+        this.camera.aspect = this.viewW / this.viewH;
+        this.camera.updateProjectionMatrix();
+        this.renderer.setSize(this.viewW, this.viewH, false);
+      }
+
+      raycastMoveTarget(clientX, clientY) {
+        if (this.paused || !this.running) return;
+        const rect = this.canvas.getBoundingClientRect();
+        const ndc = new THREE.Vector2(
+          ((clientX - rect.left) / rect.width) * 2 - 1,
+          -((clientY - rect.top) / rect.height) * 2 + 1
+        );
+        this.raycaster.setFromCamera(ndc, this.camera);
+        const hit = new THREE.Vector3();
+        if (this.raycaster.ray.intersectPlane(this.groundPlane, hit)) {
+          this.player.moveTarget = { x: hit.x / SCALE, y: hit.z / SCALE };
+        }
+      }
+
+      initBindings() {
+        window.addEventListener('resize', () => this.resize());
+
+        // 鍵盤操作
+        window.addEventListener('keydown', (e) => {
+          const k = e.key.toLowerCase();
+          this.keys[k] = true;
+          if (k === 'escape' && !document.getElementById('interactionModal').classList.contains('hidden')) {
+            this.closeModal();
+            return;
+          }
+          if (this.paused || !this.running) return;
+          if (e.code === 'Space') { e.preventDefault(); this.toggleMindVision(); }
+          else if (k === 'e') this.performDeepProbe();
+          else if (k === 'q') this.mimicNearestNpc();
+          else if (k === 'r') this.togglePropForm();
+          else if (k === 't') this.toggleTrueForm();
+          else if (k === 'f') this.performInteract();
+          else if (k === 'v') this.toggleCameraPreset();
+        });
+
+        window.addEventListener('keyup', (e) => {
+          this.keys[e.key.toLowerCase()] = false;
+        });
+
+        // 滑鼠拖曳旋轉 3D 攝影機角度 + 輕點地面移動
+        this.canvas.addEventListener('mousedown', (e) => {
+          audio.init();
+          this.isDragging = true;
+          this.dragMoved = false;
+          this.lastPointer = { x: e.clientX, y: e.clientY };
+        });
+
+        window.addEventListener('mousemove', (e) => {
+          if (!this.isDragging) return;
+          const dx = e.clientX - this.lastPointer.x;
+          const dy = e.clientY - this.lastPointer.y;
+          if (Math.hypot(dx, dy) > 4) this.dragMoved = true;
+          if (this.dragMoved) {
+            this.camYaw -= dx * 0.0065;
+            this.camPitch = Math.max(0.32, Math.min(1.28, this.camPitch + dy * 0.0055));
+          }
+          this.lastPointer = { x: e.clientX, y: e.clientY };
+        });
+
+        window.addEventListener('mouseup', (e) => {
+          if (!this.isDragging) return;
+          this.isDragging = false;
+          if (!this.dragMoved && e.target === this.canvas) {
+            this.raycastMoveTarget(e.clientX, e.clientY);
+          }
+        });
+
+        // 滑鼠滾輪縮放視距
+        this.canvas.addEventListener('wheel', (e) => {
+          e.preventDefault();
+          this.camDist = Math.max(7.5, Math.min(42, this.camDist + e.deltaY * 0.015));
+        }, { passive: false });
+
+        // 觸控支援（滑動旋轉視角 / 點擊尋路）
+        this.canvas.addEventListener('touchstart', (e) => {
+          audio.init();
+          if (e.touches.length === 1) {
+            this.isDragging = true;
+            this.dragMoved = false;
+            this.lastPointer = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+          }
+        }, { passive: true });
+
+        this.canvas.addEventListener('touchmove', (e) => {
+          if (!this.isDragging || e.touches.length !== 1) return;
+          const dx = e.touches[0].clientX - this.lastPointer.x;
+          const dy = e.touches[0].clientY - this.lastPointer.y;
+          if (Math.hypot(dx, dy) > 6) this.dragMoved = true;
+          if (this.dragMoved) {
+            this.camYaw -= dx * 0.007;
+            this.camPitch = Math.max(0.32, Math.min(1.28, this.camPitch + dy * 0.006));
+          }
+          this.lastPointer = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        }, { passive: true });
+
+        this.canvas.addEventListener('touchend', () => {
+          if (this.isDragging && !this.dragMoved) {
+            this.raycastMoveTarget(this.lastPointer.x, this.lastPointer.y);
+          }
+          this.isDragging = false;
+        });
+
+        // 底部按鈕與頂部功能鍵
+        document.getElementById('camModeBtn').addEventListener('click', () => this.toggleCameraPreset());
+        document.getElementById('rainBtn').addEventListener('click', () => {
+          this.rainEnabled = !this.rainEnabled;
+          document.getElementById('rainIcon').className = this.rainEnabled
+            ? 'fa-solid fa-cloud-rain text-sm text-cyan-300'
+            : 'fa-solid fa-cloud text-sm text-slate-500';
+          this.showToast(this.rainEnabled ? '🌧️ 已開啟雨夜細雨氛圍' : '☁️ 已切換為陰天無雨', 'teal');
+        });
+        document.getElementById('btnMindVision').addEventListener('click', () => this.toggleMindVision());
+        document.getElementById('btnDeepProbe').addEventListener('click', () => this.performDeepProbe());
+        document.getElementById('btnInteract').addEventListener('click', () => this.performInteract());
+        document.getElementById('btnMimicNpc').addEventListener('click', () => this.mimicNearestNpc());
+        document.getElementById('btnPropForm').addEventListener('click', () => this.togglePropForm());
+        document.getElementById('btnTrueForm').addEventListener('click', () => this.toggleTrueForm());
+
+        document.getElementById('toggleInfoBtn').addEventListener('click', () => {
+          document.getElementById('intelDrawer').classList.toggle('hidden');
+        });
+        document.getElementById('closeIntelBtn').addEventListener('click', () => {
+          document.getElementById('intelDrawer').classList.add('hidden');
+        });
+        document.getElementById('soundBtn').addEventListener('click', () => {
+          audio.enabled = !audio.enabled;
+          document.getElementById('soundIcon').className = audio.enabled
+            ? 'fa-solid fa-volume-high text-sm'
+            : 'fa-solid fa-volume-xmark text-sm text-rose-400';
+        });
+        document.getElementById('helpBtn').addEventListener('click', () => {
+          this.paused = true;
+          document.getElementById('startModal').classList.remove('hidden');
+        });
+        document.getElementById('closeModalBtn').addEventListener('click', () => this.closeModal());
+
+        document.getElementById('startGameBtn').addEventListener('click', () => {
+          audio.init();
+          document.getElementById('startModal').classList.add('hidden');
+          if (!this.running) this.resetGame('town', true);
+          else this.paused = false;
+        });
+        document.getElementById('demoLabBtn').addEventListener('click', () => {
+          audio.init();
+          document.getElementById('startModal').classList.add('hidden');
+          this.resetGame('lab', true);
+        });
+        document.getElementById('restartGameBtn').addEventListener('click', () => {
+          document.getElementById('endingModal').classList.add('hidden');
+          this.resetGame('town', true);
+        });
+      }
+
+      // 主動畫迴圈
+      startLoop() {
+        const clock = new THREE.Clock();
+        const animate = () => {
+          requestAnimationFrame(animate);
+          try {
+            const dt = Math.min(0.05, clock.getDelta());
+            const elapsed = clock.elapsedTime;
+            this.update(dt, elapsed);
+            this.render();
+          } catch (err) {
+            console.error('3D Game loop error:', err);
+          }
+        };
+        animate();
+      }
+    }
+
+    // 確保在 window onload 後啟動 3D 遊戲與動畫迴圈
+    window.onload = function () {
+      try {
+        window.game = new GameEngine3D();
+        window.game.startLoop();
+      } catch (err) {
+        console.error('Failed to initialize 3D game:', err);
+      }
+    };
+  </script>
+</body>
+</html>
