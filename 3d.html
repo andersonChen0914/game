@@ -651,9 +651,9 @@
         <button id="demoLabBtn" class="w-full sm:w-auto px-5 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-rose-500/40 text-rose-300 font-bold text-sm transition cursor-pointer">
           <i class="fa-solid fa-flask mr-1.5"></i>試玩「五星被捕：國安收容室越獄」
         </button>
-        <button id="startGameBtn" class="w-full sm:w-auto game-btn btn-teal px-8 py-3.5 text-base flex-row gap-2">
-          <i class="fa-solid fa-play"></i>
-          <span>進入台灣街頭沙盒</span>
+        <button id="startGameBtn" class="w-full sm:w-auto game-btn btn-teal px-8 py-3.5 text-base flex-row gap-2" disabled>
+          <i id="startGameIcon" class="fa-solid fa-spinner fa-spin"></i>
+          <span id="startGameLabel">場景預載與渲染暖機中...</span>
         </button>
       </div>
     </div>
@@ -1801,47 +1801,54 @@
       },
 
       loadSlotWithFallback(slotKey, urlList, sourceLabel = '') {
-        if (!this.loader) return;
+        if (!this.loader) return Promise.resolve(false);
         const slot = this.slots[slotKey];
-        if (!slot || !urlList || urlList.length === 0) return;
+        if (!slot || !urlList || urlList.length === 0) return Promise.resolve(false);
 
         slot.status = 'loading';
         this._notifyUI();
 
-        const tryIdx = (idx) => {
-          if (idx >= urlList.length) {
-            slot.status = slot.template ? 'loaded' : 'error';
-            this._notifyUI();
-            return;
-          }
-          const url = urlList[idx];
-          const label = sourceLabel || url.split('/').pop().split('?')[0] || slotKey;
-          this.loader.load(
-            url,
-            (gltf) => this._prepareTemplate(slotKey, gltf, label),
-            undefined,
-            (err) => {
-              console.warn(`[GLTFLoader] ${slotKey} 載入失敗 (${url})，嘗試備援來源...`, err);
-              tryIdx(idx + 1);
+        return new Promise((resolve) => {
+          const tryIdx = (idx) => {
+            if (idx >= urlList.length) {
+              slot.status = slot.template ? 'loaded' : 'error';
+              this._notifyUI();
+              resolve(false);
+              return;
             }
-          );
-        };
-        tryIdx(0);
+            const url = urlList[idx];
+            const label = sourceLabel || url.split('/').pop().split('?')[0] || slotKey;
+            this.loader.load(
+              url,
+              (gltf) => {
+                this._prepareTemplate(slotKey, gltf, label);
+                resolve(true);
+              },
+              undefined,
+              (err) => {
+                console.warn(`[GLTFLoader] ${slotKey} 載入失敗 (${url})，嘗試備援來源...`, err);
+                tryIdx(idx + 1);
+              }
+            );
+          };
+          tryIdx(0);
+        });
       },
 
       preloadDefaults() {
-        if (!this.loader) return;
+        if (!this.loader) return Promise.resolve();
+        const tasks = [];
         for (const [key, slot] of Object.entries(this.slots)) {
           const custom = (GLTF_CUSTOM_URLS[key] || '').trim();
           const list = custom ? [custom, ...slot.urls] : [...slot.urls];
           if (list.length > 0) {
-            this.loadSlotWithFallback(key, list);
+            tasks.push(this.loadSlotWithFallback(key, list));
           }
         }
         // 若未指定自訂男性真人模型，自動從 Google/UCF VALID 寫實真人庫載入亞裔男性市民 .glb
         if (!(GLTF_CUSTOM_URLS.human || '').trim()) {
           const base = 'https://cdn.jsdelivr.net/gh/c-frame/valid-avatars-glb@c539a28/';
-          fetch(base + 'avatars.json')
+          const humanTask = fetch(base + 'avatars.json')
             .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
             .then(data => {
               const found = [];
@@ -1861,17 +1868,21 @@
                 const urls = /^https?:\/\//i.test(clean)
                   ? [clean]
                   : (clean.includes('/') ? [base + clean] : [base + 'avatars/' + clean, base + clean]);
-                this.loadSlotWithFallback('human', urls);
+                return this.loadSlotWithFallback('human', urls);
               } else {
                 this.slots.human.status = 'procedural';
                 this._notifyUI();
+                return false;
               }
             })
             .catch(() => {
               this.slots.human.status = 'procedural';
               this._notifyUI();
+              return false;
             });
+          tasks.push(humanTask);
         }
+        return Promise.all(tasks);
       },
 
       loadFromFile(slotKey, file) {
@@ -3389,18 +3400,68 @@
         this.smallTalkCooldown = 0;
         this.doppelgangerActive = false;
 
+        this._preloading = true;
+        this._initialOsmPromise = null;
+
         this.setupLights();
         this.setupSky();
         this.setupPlayer3D();
         this.setupSharedMarkers();
         this.initBindings();
         this.resize();
+
+        // 預先產生核心程序化 PBR 貼圖，避免進場後首次繪製卡頓
+        TextureFactory.asphalt();
+        TextureFactory.tiles();
+        TextureFactory.facade();
+        TextureFactory.facadeFor(2, 2);
+
         this.resetGame('town', false);
 
-        // 初始化 GLTFLoader 並在背景非同步預載寫實 3D 角色與車輛（載入完成後自動熱替換）
+        // 初始化 GLTFLoader 並在背景非同步預載寫實 3D 角色與車輛，並執行進場前置等待與 Shader 暖機
+        let gltfPromise = Promise.resolve();
         if (GLTFAssetManager.init((slotKey) => this.refreshSlotModels(slotKey))) {
-          GLTFAssetManager.preloadDefaults();
+          gltfPromise = GLTFAssetManager.preloadDefaults();
         }
+        this._runInitialPreload(gltfPromise);
+      }
+
+      async _runInitialPreload(gltfPromise) {
+        const withTimeout = (p, ms) => Promise.race([
+          Promise.resolve(p).catch(() => {}),
+          new Promise((resolve) => setTimeout(resolve, ms))
+        ]);
+        try {
+          await Promise.all([
+            withTimeout(this._initialOsmPromise, 12000),
+            withTimeout(gltfPromise, 12000)
+          ]);
+        } catch (e) {}
+
+        // Shader 預編譯與 2 幀離屏暖機渲染（讓所有材質、陰影與 PostFX 著色器先編譯上傳 GPU）
+        try {
+          this.updateCamera3D(0.016);
+          this.updateDayNightLighting3D(true);
+          this.renderer.compile(this.scene, this.camera);
+          if (this.postfx) {
+            this.postfx.render(this.scene, this.camera, 0);
+            this.postfx.render(this.scene, this.camera, 0.016);
+          }
+        } catch (e) {
+          console.warn('[Preload warm-up]', e);
+        }
+
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        this._preloading = false;
+        this._perfFrames = 0;
+        this._perfLastSec = performance.now();
+
+        const btn = document.getElementById('startGameBtn');
+        const icon = document.getElementById('startGameIcon');
+        const label = document.getElementById('startGameLabel');
+        if (icon) icon.className = 'fa-solid fa-play';
+        if (label) label.textContent = '進入台灣街頭沙盒';
+        if (btn) btn.disabled = false;
       }
 
       // ---------- 基礎光源建立 ----------
@@ -4065,8 +4126,56 @@
         return this._osmSharedWallMats;
       }
 
+      _createGeoBucket() {
+        return { parts: [], vertCount: 0 };
+      }
+
+      _pushGeoToBucket(bucket, rawGeo, start = 0, count = -1, disposeAfter = false) {
+        if (!rawGeo || !rawGeo.attributes || !rawGeo.attributes.position) return;
+        const g = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo;
+        if (!g.attributes.normal) g.computeVertexNormals();
+        const posAttr = g.attributes.position;
+        const normAttr = g.attributes.normal;
+        const uvAttr = g.attributes.uv;
+        const total = posAttr.count;
+        const c = (count < 0) ? (total - start) : Math.min(count, total - start);
+        if (c > 0) {
+          bucket.parts.push({
+            pos: new Float32Array(posAttr.array.subarray(start * 3, (start + c) * 3)),
+            norm: normAttr ? new Float32Array(normAttr.array.subarray(start * 3, (start + c) * 3)) : null,
+            uv: uvAttr ? new Float32Array(uvAttr.array.subarray(start * 2, (start + c) * 2)) : null,
+            count: c
+          });
+          bucket.vertCount += c;
+        }
+        if (g !== rawGeo) g.dispose();
+        if (disposeAfter) rawGeo.dispose();
+      }
+
+      _finalizeGeoBucket(bucket) {
+        if (!bucket || bucket.vertCount === 0) return null;
+        const posOut = new Float32Array(bucket.vertCount * 3);
+        const normOut = new Float32Array(bucket.vertCount * 3);
+        const uvOut = new Float32Array(bucket.vertCount * 2);
+        let vOff = 0;
+        for (const p of bucket.parts) {
+          posOut.set(p.pos, vOff * 3);
+          if (p.norm) normOut.set(p.norm, vOff * 3);
+          if (p.uv) uvOut.set(p.uv, vOff * 2);
+          vOff += p.count;
+        }
+        const merged = new THREE.BufferGeometry();
+        merged.setAttribute('position', new THREE.BufferAttribute(posOut, 3));
+        merged.setAttribute('normal', new THREE.BufferAttribute(normOut, 3));
+        merged.setAttribute('uv', new THREE.BufferAttribute(uvOut, 2));
+        merged.computeBoundingSphere();
+        bucket.parts.length = 0;
+        return merged;
+      }
+
       _buildOSMChunkGeometry(chunkRec, compactWays) {
         const osm = this.osmMapData;
+        if (!osm) return;
         const chunkGroup = new THREE.Group();
         const asphaltMat = this._osmSharedAsphaltMat || (this._osmSharedAsphaltMat = new THREE.MeshStandardMaterial({
           map: TextureFactory.asphalt(), color: 0xffffff, roughness: 0.92
@@ -4084,11 +4193,21 @@
           this.lampBulbMat = new THREE.MeshStandardMaterial({
             color: 0xfde68a, emissive: 0xffd27d, emissiveIntensity: 1.4, roughness: 0.2
           });
+          this.lampBulbMat.userData = { sharedGLTF: true };
         }
         [asphaltMat, yellowMat, sharedRoofMat, poleMat].forEach(m => { m.userData = { sharedGLTF: true }; });
 
-        // 全部 OSM 區塊共用 6 組預編譯 PBR 立面材質（零 Shader 重新編譯、零卡頓！）
+        // 全部 OSM 區塊共用 6 組預編譯 PBR 立面材質，並按材質批次合併幾何體以大幅降低 Draw Calls（畫風與陰影 100% 一致）
         const sharedWallMats = this._getSharedOSMWallMats();
+        const roofShadowBucket = this._createGeoBucket();
+        const roofNoShadowBucket = this._createGeoBucket();
+        const wallShadowBuckets = sharedWallMats.map(() => this._createGeoBucket());
+        const wallNoShadowBuckets = sharedWallMats.map(() => this._createGeoBucket());
+        const asphaltBucket = this._createGeoBucket();
+        const yellowBucket = this._createGeoBucket();
+        const poleBucket = this._createGeoBucket();
+        const bulbBucket = this._createGeoBucket();
+
         const signPalettes = [
           ['#7f1d1d', '#fde047'], ['#0f766e', '#ccfbf1'], ['#1e3a8a', '#facc15'],
           ['#831843', '#fbcfe8'], ['#9a3412', '#fef08a'], ['#065f46', '#ffffff']
@@ -4133,12 +4252,21 @@
 
               const geo = new THREE.ExtrudeGeometry(shape, { depth: height3d, bevelEnabled: false });
               geo.rotateX(-Math.PI / 2);
-              const wallMat = sharedWallMats[Math.abs(el.id) % sharedWallMats.length];
+              const wallIdx = Math.abs(el.id) % sharedWallMats.length;
+              const castSh = bCount < 28;
 
-              const mesh = new THREE.Mesh(geo, [sharedRoofMat, wallMat]);
-              mesh.castShadow = bCount < 28;
-              mesh.receiveShadow = true;
-              chunkGroup.add(mesh);
+              if (geo.groups && geo.groups.length > 0) {
+                for (const grp of geo.groups) {
+                  if (grp.materialIndex === 0) {
+                    this._pushGeoToBucket(castSh ? roofShadowBucket : roofNoShadowBucket, geo, grp.start, grp.count, false);
+                  } else {
+                    this._pushGeoToBucket((castSh ? wallShadowBuckets : wallNoShadowBuckets)[wallIdx], geo, grp.start, grp.count, false);
+                  }
+                }
+                geo.dispose();
+              } else {
+                this._pushGeoToBucket((castSh ? wallShadowBuckets : wallNoShadowBuckets)[wallIdx], geo, 0, -1, true);
+              }
 
               const bObj = { id: el.id, pts: ring, minX, maxX, minY, maxY, cx, cy, height: height3d, name };
               chunkRec.buildings.push(bObj);
@@ -4175,29 +4303,30 @@
               const segLen3 = len * SCALE + rw3 * 0.36;
               const ang = Math.atan2(dx, dy);
 
-              const seg = new THREE.Mesh(new THREE.BoxGeometry(rw3, 0.06, segLen3), asphaltMat);
-              seg.position.set(to3DX(mx), 0.022, to3DZ(my));
-              seg.rotation.y = ang;
-              seg.receiveShadow = true;
-              chunkGroup.add(seg);
+              const segGeo = new THREE.BoxGeometry(rw3, 0.06, segLen3);
+              segGeo.rotateY(ang);
+              segGeo.translate(to3DX(mx), 0.022, to3DZ(my));
+              this._pushGeoToBucket(asphaltBucket, segGeo, 0, -1, true);
 
               if (roadW >= 72 && len > 36) {
-                const yl = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.068, Math.max(1, len * SCALE * 0.72)), yellowMat);
-                yl.position.set(to3DX(mx), 0.028, to3DZ(my));
-                yl.rotation.y = ang;
-                chunkGroup.add(yl);
+                const ylGeo = new THREE.BoxGeometry(0.16, 0.068, Math.max(1, len * SCALE * 0.72));
+                ylGeo.rotateY(ang);
+                ylGeo.translate(to3DX(mx), 0.028, to3DZ(my));
+                this._pushGeoToBucket(yellowBucket, ylGeo, 0, -1, true);
               }
 
               if (roadW >= 72 && lampCount < 2 && len > 55) {
                 const nx = -dy / len, ny = dx / len;
                 const lx = mx + nx * (roadW * 0.56), ly = my + ny * (roadW * 0.56);
-                const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 4.6, 8), poleMat);
-                pole.position.set(to3DX(lx), 2.3, to3DZ(ly));
-                const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 8), this.lampBulbMat);
-                bulb.position.set(to3DX(lx), 4.65, to3DZ(ly));
+                const poleGeo = new THREE.CylinderGeometry(0.08, 0.12, 4.6, 8);
+                poleGeo.translate(to3DX(lx), 2.3, to3DZ(ly));
+                this._pushGeoToBucket(poleBucket, poleGeo, 0, -1, true);
+                const bulbGeo = new THREE.SphereGeometry(0.28, 8, 8);
+                bulbGeo.translate(to3DX(lx), 4.65, to3DZ(ly));
+                this._pushGeoToBucket(bulbBucket, bulbGeo, 0, -1, true);
                 const ptLight = new THREE.PointLight(0xfbbf24, this.isNight() ? 2.6 : 0.3, 24);
                 ptLight.position.set(to3DX(lx), 4.3, to3DZ(ly));
-                chunkGroup.add(pole, bulb, ptLight);
+                chunkGroup.add(ptLight);
                 chunkRec.lights.push(ptLight);
                 lampCount++;
               }
@@ -4206,6 +4335,26 @@
             }
           }
         }
+
+        // 將按材質分組的建築與道路一次性產生合併 Mesh（每區塊由數百 Draw Calls 降至 ~16 個）
+        const addMerged = (bucket, mat, castSh = false, recvSh = false) => {
+          const mGeo = this._finalizeGeoBucket(bucket);
+          if (!mGeo) return;
+          const m = new THREE.Mesh(mGeo, mat);
+          m.castShadow = castSh;
+          m.receiveShadow = recvSh;
+          chunkGroup.add(m);
+        };
+        addMerged(roofShadowBucket, sharedRoofMat, true, true);
+        addMerged(roofNoShadowBucket, sharedRoofMat, false, true);
+        for (let wi = 0; wi < sharedWallMats.length; wi++) {
+          addMerged(wallShadowBuckets[wi], sharedWallMats[wi], true, true);
+          addMerged(wallNoShadowBuckets[wi], sharedWallMats[wi], false, true);
+        }
+        addMerged(asphaltBucket, asphaltMat, false, true);
+        addMerged(yellowBucket, yellowMat, false, false);
+        addMerged(poleBucket, poleMat, false, false);
+        addMerged(bulbBucket, this.lampBulbMat, false, false);
 
         chunkRec.group = chunkGroup;
         this.worldGroup.add(chunkGroup);
@@ -4836,7 +4985,7 @@
           this.npcs.forEach(n => this.attachNpcMesh(n));
           this.camLookAt.set(to3DX(this.player.x), 1.2, to3DZ(this.player.y));
           const defOsm = OSM_PRESETS.osm_ximen;
-          this.loadOSMArea(defOsm.lat, defOsm.lon, defOsm.name);
+          this._initialOsmPromise = this.loadOSMArea(defOsm.lat, defOsm.lon, defOsm.name);
         }
 
         this.renderAIBadges();
@@ -8297,6 +8446,11 @@
 
       // 動態解析度與效能監控（鎖定流暢 60 FPS）
       trackPerf(now) {
+        if (this._preloading) {
+          this._perfFrames = 0;
+          this._perfLastSec = now;
+          return;
+        }
         this._perfFrames++;
         const span = now - this._perfLastSec;
         if (span < 1000) return;
