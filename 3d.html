@@ -447,17 +447,13 @@
         </button>
       </div>
       <div id="osmStatusBox" class="text-[11px] text-slate-300 leading-relaxed bg-slate-900/75 border border-sky-500/30 rounded-xl px-2.5 py-2">
-        目前地圖：<strong class="text-amber-300">台北西門町 1:1 精雕實景</strong>（含西門紅樓、6 號出口彩虹斑馬線、中華路一段、漢中街、萬年大樓、電影街與完整主線任務）。
+        目前地圖：<strong class="text-sky-300">台北西門町・紅樓（OSM 即時真實輪廓）</strong>（預設啟動自動串流載入）。
       </div>
       <div class="text-[11px] font-bold text-slate-400">一鍵即時串接 OpenStreetMap（Overpass API）真實建築輪廓與路網：</div>
       <div id="osmPresetList" class="flex flex-col gap-1.5 text-xs">
-        <button data-osm-preset="ximending_default" class="w-full text-left px-3 py-2 rounded-xl bg-amber-900/60 hover:bg-amber-800/80 border border-amber-500/50 text-amber-100 font-bold flex items-center justify-between">
-          <span>🏮 台北西門町（1:1 精雕主線版 · 紅樓＋彩虹斑馬線）</span>
-          <span class="text-[10px] font-mono-tech text-amber-300">預設</span>
-        </button>
-        <button data-osm-preset="osm_ximen" class="w-full text-left px-3 py-2 rounded-xl bg-sky-950/80 hover:bg-sky-900 border border-sky-500/40 text-sky-100 font-bold flex items-center justify-between">
+        <button data-osm-preset="osm_ximen" class="w-full text-left px-3 py-2 rounded-xl bg-sky-900/80 hover:bg-sky-800 border border-sky-400/60 text-sky-100 font-bold flex items-center justify-between">
           <span>🗺️ 台北西門町・紅樓（OSM 即時真實輪廓）</span>
-          <span class="text-[10px] font-mono-tech text-sky-300">25.042, 121.507</span>
+          <span class="text-[10px] font-mono-tech text-sky-200">預設 · 25.042, 121.507</span>
         </button>
         <button data-osm-preset="osm_101" class="w-full text-left px-3 py-2 rounded-xl bg-sky-950/80 hover:bg-sky-900 border border-sky-500/40 text-sky-100 font-bold flex items-center justify-between">
           <span>🏙️ 台北信義區・台北 101（OSM 即時街廓）</span>
@@ -3756,585 +3752,10 @@
         }
       }
 
-      // ==================== 5. 建構 1:1 台北西門町街區 / 即時 OpenStreetMap 實景與地下收容室 ====================
+      // ==================== 5. 建構即時 OpenStreetMap 實景與地下收容室 ====================
       buildTownWorld3D() {
         if (this.osmMapData) {
           this.buildOSMWorld3D(this.osmMapData);
-          return;
-        }
-        this.clearGroup(this.worldGroup);
-        this.streetLampLights = [];
-        this.windowMats = [];
-        this.lampBulbMat = null;
-        this.fountainParticles = [];
-        this.stationBeacons = [];
-        this.parkedCarSlots = [];
-        this.vehicles = [];
-        this.treeSlots = [];
-        this.worldColliders = [];
-        this.dynamicProps = [];
-        this.policeBeacon = null;
-        if (this.skyMesh) this.skyMesh.visible = true;
-
-        const w = to3DX(WORLD_W); // 130
-        const h = to3DZ(WORLD_H); // 95
-
-        // 台北都會人行道灰石磚基底（還原真實台北西門町市區地貌，而非鄉村草皮）
-        const sidewalkTex = TextureFactory.tiles().clone();
-        sidewalkTex.repeat.set((w + 50) / 3.8, (h + 50) / 3.8);
-        sidewalkTex.needsUpdate = true;
-        const ground = new THREE.Mesh(
-          new THREE.PlaneGeometry(w + 50, h + 50),
-          new THREE.MeshStandardMaterial({ map: sidewalkTex, color: 0xcbd2d9, roughness: 0.92, metalness: 0.02 })
-        );
-        ground.rotation.x = -Math.PI / 2;
-        ground.position.set(w / 2, 0, h / 2);
-        ground.receiveShadow = true;
-        this.worldGroup.add(ground);
-
-        // 1:1 台北西門町真實道路網（柏油車道 + 西門徒步區紅灰石磚街道）
-        const baseAsphalt = TextureFactory.asphalt();
-        const baseTile = TextureFactory.tiles();
-        const addRoadStrip = (x, y, rw, rh, isPed = false) => {
-          const rw3d = to3DX(rw), rh3d = to3DZ(rh);
-          const rTex = (isPed ? baseTile : baseAsphalt).clone();
-          rTex.repeat.set(rw3d / (isPed ? 3.5 : 8), rh3d / (isPed ? 3.5 : 8));
-          rTex.needsUpdate = true;
-          const mat = new THREE.MeshStandardMaterial({
-            map: rTex,
-            color: isPed ? 0xd6cfc7 : 0xffffff,
-            roughness: 0.92,
-            metalness: 0.02
-          });
-          const m = new THREE.Mesh(new THREE.BoxGeometry(rw3d, 0.06, rh3d), mat);
-          m.position.set(to3DX(x + rw / 2), isPed ? 0.032 : 0.02, to3DZ(y + rh / 2));
-          m.receiveShadow = true;
-          this.worldGroup.add(m);
-        };
-
-        for (const r of XIMEN_EW_ROADS) addRoadStrip(0, r.y, WORLD_W, r.w, !!r.isPedestrian);
-        for (const r of XIMEN_NS_ROADS) {
-          if (r.isPedestrian) {
-            // 漢中街：成都路以北為西門石板徒步區，成都路以南為一般車道
-            addRoadStrip(r.x, 0, r.w, 1160, true);
-            addRoadStrip(r.x, 1160, r.w, WORLD_H - 1160, false);
-          } else {
-            addRoadStrip(r.x, 0, r.w, WORLD_H, false);
-          }
-        }
-
-        // 中華路一段經典綠色林蔭中央分隔島（分隔南北向車流，台北最具辨識度的寬闊林蔭大道！）
-        const medianMat = new THREE.MeshStandardMaterial({ color: 0x3b6e3c, roughness: 0.9 });
-        const curbMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.8 });
-        const medianSegments = [[40, 295], [465, 705], [875, 1125], [1325, 1585], [1745, 1860]];
-        for (const [y1, y2] of medianSegments) {
-          const segLen = y2 - y1;
-          const cy = (y1 + y2) / 2;
-          const curb = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.16, to3DZ(segLen)), curbMat);
-          curb.position.set(to3DX(2160), 0.08, to3DZ(cy));
-          const strip = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.2, to3DZ(segLen - 14)), medianMat);
-          strip.position.set(to3DX(2160), 0.1, to3DZ(cy));
-          this.worldGroup.add(curb, strip);
-          this.worldColliders.push({ type: 'rect', x: 2146, y: y1, w: 28, h: segLen, tag: 'median' });
-          // 分隔島種植台北行道樹
-          const tHolder = new THREE.Group();
-          tHolder.add(ModelFactory.createTree(to3DX(2160), to3DZ(cy), 0.92));
-          this.worldGroup.add(tHolder);
-          this.treeSlots.push({ holder: tHolder, x: to3DX(2160), z: to3DZ(cy), scale: 0.92 });
-        }
-
-        // 台灣雙黃線、白色車道線、紅線禁停路緣與「捷運西門站 6 號出口彩虹斑馬線」
-        const yellowLineMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.65 });
-        const whiteLineMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.68 });
-        const redCurbMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.72 });
-
-        const inNS = (x) => XIMEN_NS_ROADS.some(r => x > r.x - 16 && x < r.x + r.w + 16);
-        const inEW = (y) => XIMEN_EW_ROADS.some(r => y > r.y - 16 && y < r.y + r.w + 16);
-
-        for (const r of XIMEN_EW_ROADS) {
-          if (r.isPedestrian) continue;
-          const cy = r.y + r.w / 2;
-          for (let dx = 45; dx < WORLD_W - 45; dx += 66) {
-            if (inNS(dx)) continue;
-            const yl = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.068, 0.18), yellowLineMat);
-            yl.position.set(to3DX(dx), 0.026, to3DZ(cy));
-            const dash1 = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.068, 0.12), whiteLineMat);
-            dash1.position.set(to3DX(dx), 0.026, to3DZ(cy - 32));
-            const dash2 = dash1.clone();
-            dash2.position.z = to3DZ(cy + 32);
-            const rc = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.068, 0.14), redCurbMat);
-            rc.position.set(to3DX(dx), 0.026, to3DZ(r.y + 4));
-            this.worldGroup.add(yl, dash1, dash2, rc);
-          }
-        }
-        for (const r of XIMEN_NS_ROADS) {
-          if (r.isPedestrian) continue;
-          const cx = r.x + r.w / 2;
-          for (let dy = 45; dy < WORLD_H - 45; dy += 66) {
-            if (inEW(dy)) continue;
-            if (r.isBoulevard) {
-              // 中華路一段雙向多線道白色虛線
-              for (const ox of [-55, 55]) {
-                const dl = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.068, 1.5), whiteLineMat);
-                dl.position.set(to3DX(cx + ox), 0.026, to3DZ(dy));
-                this.worldGroup.add(dl);
-              }
-            } else {
-              const yl = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.068, 2.4), yellowLineMat);
-              yl.position.set(to3DX(cx), 0.026, to3DZ(dy));
-              this.worldGroup.add(yl);
-            }
-          }
-        }
-
-        // 台北西門町最著名打卡地標：捷運 6 號出口「六色彩虹斑馬線」（漢中街 × 成都路北口）
-        const rainbowColors = [0xef4444, 0xf97316, 0xfacc15, 0x22c55e, 0x3b82f6, 0xa855f7];
-        rainbowColors.forEach((col, idx) => {
-          const bar = new THREE.Mesh(
-            new THREE.BoxGeometry(4.8, 0.078, 0.42),
-            new THREE.MeshStandardMaterial({ color: col, roughness: 0.55 })
-          );
-          bar.position.set(to3DX(1575), 0.036, to3DZ(1105 + idx * 9.2));
-          this.worldGroup.add(bar);
-        });
-        const taipeiSignTex = TextureFactory.neonSign('TAIPEI 六號出口', '#1e293b', '#f8fafc', false);
-        const taipeiGround = new THREE.Mesh(
-          new THREE.PlaneGeometry(3.8, 1.1),
-          new THREE.MeshBasicMaterial({ map: taipeiSignTex })
-        );
-        taipeiGround.rotation.x = -Math.PI / 2;
-        taipeiGround.position.set(to3DX(1575), 0.082, to3DZ(1078));
-        this.worldGroup.add(taipeiGround);
-
-        // 主要十字路口：台灣斑馬線 + 橫式三色紅綠燈桿 + 台灣白字綠底路名牌
-        const tlPoleMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.6, roughness: 0.35 });
-        const tlRedMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 2.0 });
-        const tlGrnMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 2.0 });
-        const tlAmbMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 1.4 });
-        const stripeGeoEW = new THREE.BoxGeometry(0.24, 0.07, 1.25);
-        const stripeGeoNS = new THREE.BoxGeometry(1.25, 0.07, 0.24);
-
-        for (const nr of XIMEN_NS_ROADS) {
-          for (const er of XIMEN_EW_ROADS) {
-            const cx = nr.x + nr.w / 2, cy = er.y + er.w / 2;
-            // 僅在主要幹道交會處設置斑馬線與紅綠燈桿（維持 60 FPS 與街道視覺乾淨）
-            if (!er.isArterial && !nr.isBoulevard && !nr.isArterial) continue;
-            for (let s = -2; s <= 2; s++) {
-              const zN = new THREE.Mesh(stripeGeoEW, whiteLineMat);
-              zN.position.set(to3DX(cx + s * 18), 0.028, to3DZ(er.y - 14));
-              const zS = zN.clone();
-              zS.position.z = to3DZ(er.y + er.w + 14);
-              const zW = new THREE.Mesh(stripeGeoNS, whiteLineMat);
-              zW.position.set(to3DX(nr.x - 14), 0.028, to3DZ(cy + s * 18));
-              const zE = zW.clone();
-              zE.position.x = to3DX(nr.x + nr.w + 14);
-              this.worldGroup.add(zN, zS, zW, zE);
-            }
-            const tlGroup = new THREE.Group();
-            tlGroup.position.set(to3DX(nr.x - 14), 0, to3DZ(er.y - 14));
-            const vPole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 5.2, 8), tlPoleMat);
-            vPole.position.y = 2.6;
-            vPole.castShadow = true;
-            const hArm = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.12, 0.12), tlPoleMat);
-            hArm.position.set(1.55, 4.95, 0);
-            const box = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.34, 0.32), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
-            box.position.set(1.55, 4.95, 0);
-            const lr = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), tlRedMat); lr.position.set(1.25, 4.95, 0.16);
-            const ly = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), tlAmbMat); ly.position.set(1.55, 4.95, 0.16);
-            const lg = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), tlGrnMat); lg.position.set(1.85, 4.95, 0.16);
-            // 掛上台灣白字綠底街道路名牌（如「成都路」「中華路一段」）
-            const stSignTex = TextureFactory.streetSign(er.name);
-            const stSign = new THREE.Mesh(
-              new THREE.BoxGeometry(1.35, 0.38, 0.08),
-              new THREE.MeshStandardMaterial({ map: stSignTex, roughness: 0.4 })
-            );
-            stSign.position.set(2.75, 4.95, 0.08);
-            tlGroup.add(vPole, hArm, box, lr, ly, lg, stSign);
-            this.worldGroup.add(tlGroup);
-            this.worldColliders.push({ type: 'circle', x: nr.x - 14, y: er.y - 14, r: 9, tag: 'pole' });
-          }
-        }
-
-        // 1:1 台北西門町建築、百年西門紅樓八角古蹟、西門站 6 號出口與密集霓虹招牌
-        for (const b of TOWN_BUILDINGS) {
-          const bw = to3DX(b.w), bd = to3DZ(b.h);
-          const cx = to3DX(b.x + b.w / 2), cz = to3DZ(b.y + b.h / 2);
-
-          if (b.isRedHouse) {
-            // 西門紅樓：經典紅磚八角樓古蹟 + 十字樓展館 + 創意市集廣場
-            const tileMap = TextureFactory.tiles().clone();
-            tileMap.repeat.set(bw / 3.5, bd / 3.5);
-            tileMap.needsUpdate = true;
-            const slab = new THREE.Mesh(
-              new THREE.BoxGeometry(bw, 0.14, bd),
-              new THREE.MeshStandardMaterial({ map: tileMap, color: 0xe6d8c8, roughness: 0.85 })
-            );
-            slab.position.set(cx, 0.07, cz);
-            slab.receiveShadow = true;
-            this.worldGroup.add(slab);
-
-            const brickMat = new THREE.MeshStandardMaterial({ color: 0xa63a2a, roughness: 0.82 });
-            const trimWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf1ebe1, roughness: 0.72 });
-            const roofTileMat = new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.65 });
-
-            // 八角樓主體（面向成都路北側）
-            const octZ = cz - 2.2;
-            const octBody = new THREE.Mesh(new THREE.CylinderGeometry(3.7, 3.85, 4.6, 8), brickMat);
-            octBody.position.set(cx, 2.35, octZ);
-            octBody.rotation.y = Math.PI / 8;
-            octBody.castShadow = true;
-            octBody.receiveShadow = true;
-            const octBand1 = new THREE.Mesh(new THREE.CylinderGeometry(3.82, 3.82, 0.24, 8), trimWhiteMat);
-            octBand1.position.set(cx, 2.35, octZ);
-            octBand1.rotation.y = Math.PI / 8;
-            const octBand2 = new THREE.Mesh(new THREE.CylinderGeometry(3.78, 3.78, 0.26, 8), trimWhiteMat);
-            octBand2.position.set(cx, 4.45, octZ);
-            octBand2.rotation.y = Math.PI / 8;
-            const octRoof = new THREE.Mesh(new THREE.ConeGeometry(4.3, 2.2, 8), roofTileMat);
-            octRoof.position.set(cx, 5.75, octZ);
-            octRoof.rotation.y = Math.PI / 8;
-            octRoof.castShadow = true;
-
-            // 後方紅磚十字樓
-            const crossWing = new THREE.Mesh(new THREE.BoxGeometry(9.6, 3.6, 4.2), brickMat);
-            crossWing.position.set(cx, 1.85, cz + 3.4);
-            crossWing.castShadow = true;
-            const crossRoof = new THREE.Mesh(new THREE.BoxGeometry(10.0, 0.45, 4.6), roofTileMat);
-            crossRoof.position.set(cx, 3.85, cz + 3.4);
-
-            // 紅樓入口「西門紅樓」發光門額
-            const rhTex = TextureFactory.neonSign('西門紅樓 1908', '#7f1d1d', '#fde68a', false);
-            const rhSign = new THREE.Mesh(
-              new THREE.BoxGeometry(3.8, 0.85, 0.2),
-              new THREE.MeshStandardMaterial({ map: rhTex, emissiveMap: rhTex, emissive: 0xffffff, emissiveIntensity: 1.25 })
-            );
-            rhSign.position.set(cx, 3.9, octZ - 3.7);
-            this.worldGroup.add(octBody, octBand1, octBand2, octRoof, crossWing, crossRoof, rhSign);
-
-            // 紅樓八角樓＋十字樓實體碰撞箱（絕不穿牆！）
-            this.worldColliders.push(
-              { type: 'circle', x: cx / SCALE, y: octZ / SCALE, r: 78, tag: 'building' },
-              { type: 'rect', x: (cx - 4.9) / SCALE, y: (cz + 1.2) / SCALE, w: 196, h: 86, tag: 'building' }
-            );
-          } else if (b.isNightMarket) {
-            // 西門美食徒步攤區（昆明街西側南北向小吃街）
-            const tileMap = TextureFactory.tiles().clone();
-            tileMap.repeat.set(bw / 3.5, bd / 3.5);
-            tileMap.needsUpdate = true;
-            const slab = new THREE.Mesh(
-              new THREE.BoxGeometry(bw, 0.14, bd),
-              new THREE.MeshStandardMaterial({ map: tileMap, color: 0xe7dcd0, roughness: 0.85 })
-            );
-            slab.position.set(cx, 0.07, cz);
-            slab.receiveShadow = true;
-            this.worldGroup.add(slab);
-
-            const stalls = [
-              { name: '豪大雞排',   bg: '#991b1b', fg: '#fde047', ox: -3.2, oz: -11.5 },
-              { name: '蚵仔煎',     bg: '#065f46', fg: '#fef08a', ox: -3.2, oz: -4.2 },
-              { name: '黑糖珍奶',   bg: '#78350f', fg: '#fde68a', ox: -3.2, oz: 3.2 },
-              { name: '脆皮臭豆腐', bg: '#9a3412', fg: '#ffffff', ox: -3.2, oz: 10.6 },
-              { name: '木瓜牛奶',   bg: '#c2410c', fg: '#fffbeb', ox: 3.6,  oz: -7.5 },
-              { name: '地下改車',   bg: '#1e1b4b', fg: '#38bdf8', ox: 3.6,  oz: 6.5 }
-            ];
-            const lanternMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xf97316, emissiveIntensity: 2.2 });
-            const lanternGeo = new THREE.SphereGeometry(0.24, 8, 8);
-            for (const st of stalls) {
-              const sg = new THREE.Group();
-              sg.position.set(cx + st.ox, 0, cz + st.oz);
-              const counter = new THREE.Mesh(
-                new THREE.BoxGeometry(1.6, 1.05, 3.4),
-                new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.4, roughness: 0.45 })
-              );
-              counter.position.y = 0.55;
-              counter.castShadow = true;
-              const canopy = new THREE.Mesh(
-                new THREE.BoxGeometry(2.3, 0.16, 3.8),
-                new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.7 })
-              );
-              canopy.position.y = 2.45;
-              canopy.castShadow = true;
-              const sTex = TextureFactory.neonSign(st.name, st.bg, st.fg, false);
-              const sBoard = new THREE.Mesh(
-                new THREE.BoxGeometry(0.18, 0.85, 3.2),
-                new THREE.MeshStandardMaterial({ map: sTex, emissiveMap: sTex, emissive: 0xffffff, emissiveIntensity: 1.5 })
-              );
-              sBoard.position.set(st.ox < 0 ? 1.0 : -1.0, 2.95, 0);
-              sg.add(counter, canopy, sBoard);
-              this.worldGroup.add(sg);
-              const stCx = (cx + st.ox) / SCALE;
-              const stCy = (cz + st.oz) / SCALE;
-              this.worldColliders.push({ type: 'rect', x: stCx - 18, y: stCy - 35, w: 36, h: 70, tag: 'stall' });
-            }
-            for (let lz = -13; lz <= 13; lz += 4.2) {
-              const lan = new THREE.Mesh(lanternGeo, lanternMat);
-              lan.scale.set(1, 1.25, 1);
-              lan.position.set(cx + 0.2, 3.6, cz + lz);
-              this.worldGroup.add(lan);
-            }
-            const mktLight = new THREE.PointLight(0xffa94d, 1.6, 26);
-            mktLight.position.set(cx, 4.6, cz);
-            this.worldGroup.add(mktLight);
-            this.streetLampLights.push(mktLight);
-
-          } else if (b.isXimenExit6 || b.isPlaza) {
-            // 捷運西門站 6 號出口廣場（藍綠斜頂玻璃捷運亭 + 大型 LED 招牌柱）
-            const tileMap = TextureFactory.tiles().clone();
-            tileMap.repeat.set(bw / 3.5, bd / 3.5);
-            tileMap.needsUpdate = true;
-            const slab = new THREE.Mesh(
-              new THREE.BoxGeometry(bw, 0.14, bd),
-              new THREE.MeshStandardMaterial({ map: tileMap, color: 0xe2e8f0, roughness: 0.85, metalness: 0.05 })
-            );
-            slab.position.set(cx, 0.07, cz);
-            slab.receiveShadow = true;
-            this.worldGroup.add(slab);
-
-            // 捷運西門站 6 號出口斜頂藍綠玻璃亭（位在廣場中央偏東）
-            const mrtX = cx + 1.8, mrtZ = cz + 0.8;
-            const mrtGlass = new THREE.Mesh(
-              new THREE.BoxGeometry(5.6, 2.5, 3.4),
-              new THREE.MeshStandardMaterial({ color: 0x0284c7, metalness: 0.72, roughness: 0.14, transparent: true, opacity: 0.56 })
-            );
-            mrtGlass.position.set(mrtX, 1.3, mrtZ);
-            mrtGlass.castShadow = true;
-            const mrtCap = new THREE.Mesh(
-              new THREE.BoxGeometry(6.0, 0.28, 3.8),
-              new THREE.MeshStandardMaterial({ color: 0x0f766e, metalness: 0.5, roughness: 0.35 })
-            );
-            mrtCap.position.set(mrtX, 2.68, mrtZ);
-            mrtCap.rotation.z = 0.08;
-            const mrtTex = TextureFactory.neonSign('捷運西門站 6號出口', '#0369a1', '#ffffff', false);
-            const mrtSign = new THREE.Mesh(
-              new THREE.BoxGeometry(5.2, 0.82, 0.2),
-              new THREE.MeshStandardMaterial({ map: mrtTex, emissiveMap: mrtTex, emissive: 0xffffff, emissiveIntensity: 1.55 })
-            );
-            mrtSign.position.set(mrtX, 2.95, mrtZ + 1.82);
-
-            // 西門徒步區大型發光地標燈柱
-            const totem = new THREE.Mesh(
-              new THREE.BoxGeometry(1.1, 4.6, 1.1),
-              new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.4 })
-            );
-            totem.position.set(cx - 4.8, 2.35, cz - 2.6);
-            totem.castShadow = true;
-            const ximenTex = TextureFactory.neonSign('西門町', '#be123c', '#fde047', true);
-            const ximenFace = new THREE.Mesh(
-              new THREE.BoxGeometry(1.16, 3.4, 1.16),
-              new THREE.MeshStandardMaterial({ map: ximenTex, emissiveMap: ximenTex, emissive: 0xffffff, emissiveIntensity: 1.65 })
-            );
-            ximenFace.position.set(cx - 4.8, 2.7, cz - 2.6);
-
-            this.worldGroup.add(mrtGlass, mrtCap, mrtSign, totem, ximenFace);
-            this.worldColliders.push(
-              { type: 'rect', x: (mrtX - 2.9) / SCALE, y: (mrtZ - 1.8) / SCALE, w: 116, h: 72, tag: 'mrt' },
-              { type: 'circle', x: (cx - 4.8) / SCALE, y: (cz - 2.6) / SCALE, r: 16, tag: 'totem' }
-            );
-          } else {
-            // 主樓體（台灣都會 PBR 建築立面 + 一樓騎樓深色玻璃店面帶）
-            const repX = Math.max(1, Math.round(bw / 5.5));
-            const repY = Math.max(1, Math.round(b.height / 2.2));
-            const facTex = TextureFactory.facadeFor(repX, repY);
-            const bodyMat = new THREE.MeshStandardMaterial({
-              map: facTex.map,
-              emissiveMap: facTex.emissiveMap,
-              roughnessMap: facTex.rmMap,
-              metalnessMap: facTex.rmMap,
-              roughness: 1.0,
-              metalness: 1.0,
-              color: b.wallHex,
-              emissive: 0xffffff,
-              emissiveIntensity: 0.0
-            });
-            this.windowMats.push(bodyMat);
-
-            const body = new THREE.Mesh(new THREE.BoxGeometry(bw, b.height, bd), bodyMat);
-            body.position.set(cx, b.height / 2, cz);
-            body.castShadow = true;
-            body.receiveShadow = true;
-            this.worldGroup.add(body);
-            this.worldColliders.push({ type: 'rect', x: b.x, y: b.y, w: b.w, h: b.h, tag: 'building' });
-
-            // 屋頂與發光屋簷燈條
-            const roof = new THREE.Mesh(
-              new THREE.BoxGeometry(bw + 0.5, 0.45, bd + 0.5),
-              new THREE.MeshStandardMaterial({ color: b.roofHex, roughness: 0.72 })
-            );
-            roof.position.set(cx, b.height + 0.22, cz);
-            roof.castShadow = true;
-            roof.receiveShadow = true;
-            this.worldGroup.add(roof);
-
-            const trim = new THREE.Mesh(
-              new THREE.BoxGeometry(bw + 0.62, 0.18, bd + 0.62),
-              new THREE.MeshStandardMaterial({ color: b.accentHex, emissive: b.accentHex, emissiveIntensity: 1.35 })
-            );
-            trim.position.set(cx, b.height - 0.1, cz);
-            this.worldGroup.add(trim);
-
-            // 西門町招牌特色：主凸出式直立霓虹招牌 + 額外多層街頭招牌
-            if (b.signText) {
-              const vTex = TextureFactory.neonSign(b.signText, b.signBg || '#7f1d1d', b.signFg || '#fde047', true);
-              const vSignMat = new THREE.MeshStandardMaterial({
-                map: vTex, emissiveMap: vTex, emissive: 0xffffff, emissiveIntensity: 1.55, roughness: 0.35
-              });
-              const vSign = new THREE.Mesh(new THREE.BoxGeometry(0.95, 3.2, 0.26), vSignMat);
-              const sideX = cx < w * 0.65 ? (cx + bw / 2 + 0.6) : (cx - bw / 2 - 0.6);
-              vSign.position.set(sideX, Math.min(b.height - 0.4, 3.8), cz + bd / 2 - 1.2);
-              this.worldGroup.add(vSign);
-            }
-            if (Array.isArray(b.extraSigns)) {
-              b.extraSigns.forEach((es, idx) => {
-                const eTex = TextureFactory.neonSign(es.text, es.bg, es.fg, true);
-                const eMat = new THREE.MeshStandardMaterial({
-                  map: eTex, emissiveMap: eTex, emissive: 0xffffff, emissiveIntensity: 1.5, roughness: 0.35
-                });
-                const eSign = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.75, 0.24), eMat);
-                eSign.position.set(
-                  cx - bw / 2 + 2.6 + idx * 4.4,
-                  Math.min(b.height - 0.8, 3.4 + (idx % 2) * 1.4),
-                  cz + bd / 2 + 0.52
-                );
-                eSign.rotation.y = Math.PI / 2;
-                this.worldGroup.add(eSign);
-              });
-            }
-
-            // 西門町特色地標屋頂造型
-            if (b.id === 'temple') {
-              const swallowRoof = new THREE.Mesh(
-                new THREE.ConeGeometry(Math.max(bw, bd) * 0.56, 2.3, 4),
-                new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.55 })
-              );
-              swallowRoof.rotation.y = Math.PI / 4;
-              swallowRoof.position.set(cx, b.height + 1.45, cz);
-              const goldRidge = new THREE.Mesh(
-                new THREE.BoxGeometry(bw * 0.68, 0.35, 0.35),
-                new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xd97706, emissiveIntensity: 0.7, metalness: 0.7 })
-              );
-              goldRidge.position.set(cx, b.height + 2.55, cz);
-              this.worldGroup.add(swallowRoof, goldRidge);
-            } else if (b.id === 'convenience') {
-              const stripeColors = [0x16a34a, 0xf97316, 0xdc2626];
-              stripeColors.forEach((sc, idx) => {
-                const bar = new THREE.Mesh(
-                  new THREE.BoxGeometry(bw + 0.72, 0.22, bd + 0.72),
-                  new THREE.MeshStandardMaterial({ color: sc, emissive: sc, emissiveIntensity: 1.5 })
-                );
-                bar.position.set(cx, 2.8 + idx * 0.24, cz);
-                this.worldGroup.add(bar);
-              });
-            } else if (b.id === 'police') {
-              const beaconGroup = new THREE.Group();
-              beaconGroup.position.set(cx, b.height + 0.9, cz);
-              const rLight = new THREE.Mesh(
-                new THREE.BoxGeometry(0.9, 0.5, 0.5),
-                new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 2.6 })
-              );
-              rLight.position.x = -0.48;
-              const bLight = new THREE.Mesh(
-                new THREE.BoxGeometry(0.9, 0.5, 0.5),
-                new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x3b82f6, emissiveIntensity: 2.6 })
-              );
-              bLight.position.x = 0.48;
-              beaconGroup.add(rLight, bLight);
-              this.worldGroup.add(beaconGroup);
-              this.policeBeacon = beaconGroup;
-            }
-          }
-        }
-
-        // 台灣街頭路邊白線機車停車格＋整排停放速克達機車（成都路＆西寧南路）
-        const scooterBayCoords = [
-          { x: 640, y: 1152, rot: 0, col: 0xef4444 }, { x: 670, y: 1152, rot: 0, col: 0xe2e8f0 },
-          { x: 700, y: 1152, rot: 0, col: 0x1e293b }, { x: 850, y: 1152, rot: 0, col: 0x2563eb },
-          { x: 1860, y: 1148, rot: 0, col: 0xf59e0b }, { x: 1890, y: 1148, rot: 0, col: 0x0f766e },
-          { x: 1920, y: 1148, rot: 0, col: 0xf8fafc }, { x: 978, y: 610, rot: Math.PI / 2, col: 0xdc2626 },
-          { x: 978, y: 640, rot: Math.PI / 2, col: 0x334155 }, { x: 978, y: 670, rot: Math.PI / 2, col: 0x10b981 }
-        ];
-        for (const sc of scooterBayCoords) {
-          const bike = ModelFactory.createScooter(sc.col);
-          bike.position.set(to3DX(sc.x), 0.03, to3DZ(sc.y));
-          bike.rotation.y = sc.rot;
-          this.worldGroup.add(bike);
-          this.worldColliders.push({ type: 'circle', x: sc.x, y: sc.y, r: 12, tag: 'scooter' });
-        }
-
-        // 西門町暖色街燈
-        const lampCoords = [
-          { x: 1110, y: 1142 }, { x: 1510, y: 1142 }, { x: 2035, y: 1142 },
-          { x: 1110, y: 725 },  { x: 1510, y: 725 },  { x: 2035, y: 725 }
-        ];
-        const poleMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.5, roughness: 0.4 });
-        const bulbMat = new THREE.MeshStandardMaterial({
-          color: 0xfde68a, emissive: 0xffd27d, emissiveIntensity: 1.2, roughness: 0.2
-        });
-        this.lampBulbMat = bulbMat;
-        for (const l of lampCoords) {
-          const lx = to3DX(l.x), lz = to3DZ(l.y);
-          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 4.6, 8), poleMat);
-          pole.position.set(lx, 2.3, lz);
-          pole.castShadow = true;
-          const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 10), bulbMat);
-          bulb.position.set(lx, 4.65, lz);
-          const ptLight = new THREE.PointLight(0xfbbf24, 0.6, 22);
-          ptLight.position.set(lx, 4.3, lz);
-          this.worldGroup.add(pole, bulb, ptLight);
-          this.streetLampLights.push(ptLight);
-          this.worldColliders.push({ type: 'circle', x: l.x, y: l.y, r: 9, tag: 'pole' });
-        }
-
-        // 生成 10 台具備真實剛體物理、懸吊晃動與左駕真人的西門町街頭載具
-        const aiTrafficRoutes = {
-          v_taxi_1: [
-            { x: 2225, y: 1225 }, { x: 1045, y: 1225 }, { x: 1045, y: 1665 }, { x: 2225, y: 1665 }
-          ],
-          v_truck_711: [
-            { x: 1045, y: 1260 }, { x: 2095, y: 1260 }, { x: 2095, y: 380 }, { x: 1045, y: 380 }
-          ]
-        };
-
-        this._spawnVehiclesFromList(VEHICLE_SPAWNS, aiTrafficRoutes);
-
-        // 成都路、捷運 6 號出口與中華路旁可撞飛翻滾的施工三角錐
-        const coneCoords = [
-          [1475, 1170], [1510, 1170], [1730, 1170], [1765, 1170],
-          [1390, 1280], [1425, 1280], [1985, 1175], [1985, 1215],
-          [1095, 1140], [1095, 1105], [2035, 860], [2035, 900],
-          [1510, 745], [1510, 780]
-        ];
-        this._spawnConesAt(coneCoords);
-
-        // 街區人行道點綴行道樹
-        const treePositions = [
-          [53, 56], [53, 35], [100, 35], [100, 66], [26, 20], [26, 78], [76, 86], [54, 86]
-        ];
-        for (const [tx, tz] of treePositions) {
-          const sc = 0.85 + Math.random() * 0.28;
-          const holder = new THREE.Group();
-          holder.add(ModelFactory.createTree(tx, tz, sc));
-          this.worldGroup.add(holder);
-          this.treeSlots.push({ holder, x: tx, z: tz, scale: sc });
-          this.worldColliders.push({ type: 'circle', x: tx / SCALE, y: tz / SCALE, r: 12 * sc, tag: 'tree' });
-        }
-
-        // 商店與互動設施 3D 燈柱
-        for (const st of TOWN_STATIONS) {
-          const sx = to3DX(st.x), sz = to3DZ(st.y);
-          const ped = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.65, 0.75, 1.1, 10),
-            new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.4 })
-          );
-          ped.position.set(sx, 0.55, sz);
-          ped.castShadow = true;
-          const crystal = new THREE.Mesh(
-            new THREE.OctahedronGeometry(0.45, 0),
-            new THREE.MeshStandardMaterial({ color: st.hex, emissive: st.hex, emissiveIntensity: 1.1 })
-          );
-          crystal.position.set(sx, 1.95, sz);
-          this.worldGroup.add(ped, crystal);
-          this.stationBeacons.push({ mesh: crystal, baseY: 1.95, st });
-          this.worldColliders.push({ type: 'circle', x: st.x, y: st.y, r: 16, tag: 'station' });
         }
       }
 
@@ -4461,13 +3882,11 @@
         if (!this.osmMapData || this.osmMapData.sessionId !== sessionId) return;
 
         if (!ok) {
-          this.osmMapData = null;
           this._updateOsmStreamPill();
-          this.showToast('⚠️ OpenStreetMap 伺服器暫時忙碌，維持使用 1:1 西門町精雕實景。', 'amber');
+          this.showToast('⚠️ OpenStreetMap 伺服器暫時忙碌，系統將自動重試載入。', 'amber');
           if (statusBox) {
-            statusBox.innerHTML = '<span class="text-amber-300">OpenStreetMap 暫時忙碌，請稍後再試或繼續暢玩內建 1:1 台北西門町地圖。</span>';
+            statusBox.innerHTML = '<span class="text-amber-300">OpenStreetMap 暫時忙碌，系統將自動重試，或請重新點選任一 OSM 實景地點。</span>';
           }
-          this.buildTownWorld3D();
           return;
         }
 
@@ -4616,6 +4035,9 @@
         this._buildOSMChunkGeometry(chunkRec, elements);
         chunkRec.status = 'ready';
         this._rebuildOSMIndexes();
+        if (!osm.initialPlaced && osm.roadSpots.length > 0) {
+          this._placeInitialOSMEntities();
+        }
         this.updateDayNightLighting3D(false);
         this._updateOsmStreamPill();
         return true;
@@ -5389,10 +4811,10 @@
           rumor: null, rumorCooldown: 0, jamBypassed: false
         }));
 
-        // 重置玩家於「捷運西門站 6 號出口」彩虹斑馬線前（正對成都路、西門紅樓與金色超跑！）
+        // 重置玩家於 OSM 實景中心並準備自動串流載入台北西門町・紅樓
         this.detachPlayerFromVehicle();
-        this.player.x = 1580;
-        this.player.y = 1122;
+        this.player.x = 0;
+        this.player.y = 0;
         this.player.facing = 0;
         this.player.moveTarget = null;
         this.player.form = 'human';
@@ -5403,7 +4825,7 @@
         this.syncPlayer3DAppearance(0x0f766e, 0x5eead4, 'none', false);
         this.syncPlayerFormVisibility();
 
-        document.getElementById('eventLog').innerHTML = '<div>• 抵達台北西門町（捷運 6 號出口・紅樓街區），自由搶車、OSM 實景切換與街頭任務啟動！</div>';
+        document.getElementById('eventLog').innerHTML = '<div>• 抵達台北西門町・紅樓（OSM 即時真實輪廓），自由搶車、無限街景串流與街頭任務啟動！</div>';
         document.getElementById('mindOverlay').style.opacity = '0';
         document.getElementById('btnMindVision').classList.remove('active-glow');
         this.player.mindRing.visible = false;
@@ -5411,11 +4833,10 @@
         if (startMode === 'lab') {
           this.enterUndergroundLab(false);
         } else {
-          this.buildTownWorld3D();
           this.npcs.forEach(n => this.attachNpcMesh(n));
           this.camLookAt.set(to3DX(this.player.x), 1.2, to3DZ(this.player.y));
-          this.updateDayNightLighting3D(true);
-          this.updateSceneUI();
+          const defOsm = OSM_PRESETS.osm_ximen;
+          this.loadOSMArea(defOsm.lat, defOsm.lon, defOsm.name);
         }
 
         this.renderAIBadges();
@@ -5558,12 +4979,23 @@
         this.escapedLabCount++;
         this.clearGroup(this.entityGroup);
         this.clearGroup(this.fxGroup);
-        this.buildTownWorld3D();
-        this.updateDayNightLighting3D(true);
-        this.npcs.forEach(n => {
-          n.suspicion = Math.min(n.suspicion, 25);
-          this.attachNpcMesh(n);
-        });
+        if (this.osmMapData) {
+          this.buildTownWorld3D();
+          this.updateDayNightLighting3D(true);
+          this.npcs.forEach(n => {
+            n.suspicion = Math.min(n.suspicion, 25);
+            this.attachNpcMesh(n);
+          });
+          this.osmMapData.initialPlaced = false;
+          this._placeInitialOSMEntities();
+        } else {
+          this.npcs.forEach(n => {
+            n.suspicion = Math.min(n.suspicion, 25);
+            this.attachNpcMesh(n);
+          });
+          const defOsm = OSM_PRESETS.osm_ximen;
+          this.loadOSMArea(defOsm.lat, defOsm.lon, defOsm.name);
+        }
         if (this.countermeasures.has('curfew')) this.initSearchlights3D();
 
         // 還原小鎮盆栽擬態模型
@@ -5572,8 +5004,6 @@
         this.player.propMesh = ModelFactory.createPropMesh(false);
         this.player.group.add(this.player.propMesh);
 
-        this.player.x = 1360;
-        this.player.y = 920;
         this.player.inVehicle = null;
         this.player.group.visible = true;
         this.player.moveTarget = null;
@@ -7918,7 +7348,7 @@
           if (Math.hypot(LAB_CONFIG.consolePos.x - this.player.x, LAB_CONFIG.consolePos.y - this.player.y) < 82) {
             bestStation = { id: 'lab_console', name: '測試台（刻意藏拙）', ...LAB_CONFIG.consolePos };
           }
-        } else {
+        } else if (!this.osmMapData) {
           for (const st of TOWN_STATIONS) {
             if (Math.hypot(st.x - this.player.x, st.y - this.player.y) < 98) { bestStation = st; break; }
           }
@@ -8419,7 +7849,7 @@
           document.getElementById('sceneIcon').className = 'fa-solid fa-flask text-rose-400 text-sm';
         } else {
           badge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-xl bg-teal-950/80 border border-teal-500/40';
-          title.textContent = this.osmMapData ? this.osmMapData.label : '台北西門町・實景街區';
+          title.textContent = this.osmMapData ? this.osmMapData.label : OSM_PRESETS.osm_ximen.name;
           title.className = 'text-xs sm:text-sm font-black tracking-wide text-teal-200';
         }
         this.updateObjectiveUI();
@@ -8753,16 +8183,6 @@
           const btn = e.target.closest('[data-osm-preset]');
           if (!btn) return;
           const key = btn.getAttribute('data-osm-preset');
-          if (key === 'ximending_default') {
-            this.osmMapData = null;
-            this._updateOsmStreamPill();
-            this.resetGame('town', true);
-            const sb = document.getElementById('osmStatusBox');
-            if (sb) sb.innerHTML = '目前地圖：<strong class="text-amber-300">台北西門町 1:1 精雕實景</strong>（含西門紅樓、6 號出口彩虹斑馬線、中華路一段、漢中街、萬年大樓與主線任務）。';
-            this.showToast('🏮 已切換回【台北西門町 1:1 精雕實景主線地圖】！', 'amber');
-            osmDrawer.classList.add('hidden');
-            return;
-          }
           const preset = OSM_PRESETS[key];
           if (preset) {
             osmDrawer.classList.add('hidden');
@@ -8853,8 +8273,16 @@
         document.getElementById('startGameBtn').addEventListener('click', () => {
           audio.init();
           document.getElementById('startModal').classList.add('hidden');
-          if (!this.running) this.resetGame('town', true);
-          else this.paused = false;
+          if (!this.running) {
+            if (this.mode === 'town' && this.osmMapData) {
+              this.running = true;
+              this.paused = false;
+            } else {
+              this.resetGame('town', true);
+            }
+          } else {
+            this.paused = false;
+          }
         });
         document.getElementById('demoLabBtn').addEventListener('click', () => {
           audio.init();
