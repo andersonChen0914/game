@@ -38,21 +38,17 @@ const GLTFAssetManager = {
       label: '女性寫實真人角色',
       icon: '👩',
       fitMode: 'height',
-      targetSize: 2.08,
+      targetSize: 2.02,
       rotY: 0,
       autoAxisRotY: 0,
-      status: 'idle',
-      sourceName: 'HVGirl.glb',
+      status: 'loading',
+      sourceName: 'VALID 女性寫實真人 (.glb)',
       tris: 0,
       clips: [],
       template: null,
       animations: [],
       baseBox: null,
-      urls: [
-        'https://assets.babylonjs.com/meshes/HVGirl.glb',
-        'https://cdn.jsdelivr.net/gh/BabylonJS/Assets@master/meshes/HVGirl.glb',
-        'https://raw.githubusercontent.com/BabylonJS/Assets/master/meshes/HVGirl.glb'
-      ]
+      urls: []
     },
     car: {
       label: '街頭轎跑車',
@@ -397,10 +393,18 @@ const GLTFAssetManager = {
         tasks.push(this.loadSlotWithFallback(key, list));
       }
     }
-    // 若未指定自訂男性真人模型，自動從 Google/UCF VALID 寫實真人庫載入亞裔男性市民 .glb
-    if (!(GLTF_CUSTOM_URLS.human || '').trim()) {
+    // 自動從 Google/UCF VALID 寫實真人庫同時載入「亞裔男性」與「亞裔女性」真實比例 3D 人類 .glb（徹底告別大頭卡通假人！）
+    const needMale = !(GLTF_CUSTOM_URLS.human || '').trim();
+    const needFemale = !(GLTF_CUSTOM_URLS.human_female || '').trim();
+    if (needMale || needFemale) {
       const base = 'https://cdn.jsdelivr.net/gh/c-frame/valid-avatars-glb@c539a28/';
-      const humanTask = fetch(base + 'avatars.json')
+      const resolveValidUrls = (pick) => {
+        const clean = pick.replace(/^\.?\//, '');
+        return /^https?:\/\//i.test(clean)
+          ? [clean]
+          : (clean.includes('/') ? [base + clean] : [base + 'avatars/' + clean, base + clean]);
+      };
+      const validTask = fetch(base + 'avatars.json')
         .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
         .then(data => {
           const found = [];
@@ -410,29 +414,42 @@ const GLTFAssetManager = {
             else if (v && typeof v === 'object') Object.values(v).forEach(collect);
           };
           collect(data);
-          const pick =
-            found.find(u => /asian/i.test(u) && /_m_|male|man/i.test(u) && !/female|woman/i.test(u)) ||
-            found.find(u => /male|man|_m_/i.test(u) && !/female|woman/i.test(u)) ||
-            found.find(u => !/female|woman|girl/i.test(u)) ||
-            found[0];
-          if (pick) {
-            const clean = pick.replace(/^\.?\//, '');
-            const urls = /^https?:\/\//i.test(clean)
-              ? [clean]
-              : (clean.includes('/') ? [base + clean] : [base + 'avatars/' + clean, base + clean]);
-            return this.loadSlotWithFallback('human', urls);
-          } else {
-            this.slots.human.status = 'procedural';
-            this._notifyUI();
-            return false;
+          const subTasks = [];
+          if (needMale) {
+            const pickM =
+              found.find(u => /asian/i.test(u) && /_m_|male|man/i.test(u) && !/female|woman/i.test(u)) ||
+              found.find(u => /male|man|_m_/i.test(u) && !/female|woman/i.test(u)) ||
+              found.find(u => !/female|woman|girl/i.test(u)) ||
+              found[0];
+            if (pickM) subTasks.push(this.loadSlotWithFallback('human', resolveValidUrls(pickM)));
+            else { this.slots.human.status = 'procedural'; this._notifyUI(); }
           }
+          if (needFemale) {
+            const pickF =
+              found.find(u => /asian/i.test(u) && /female|woman|_f_/i.test(u)) ||
+              found.find(u => /female|woman|_f_/i.test(u)) ||
+              found.find(u => /girl/i.test(u));
+            const fallbackGirl = [
+              'https://assets.babylonjs.com/meshes/HVGirl.glb',
+              'https://cdn.jsdelivr.net/gh/BabylonJS/Assets@master/meshes/HVGirl.glb'
+            ];
+            const fUrls = pickF ? [...resolveValidUrls(pickF), ...fallbackGirl] : fallbackGirl;
+            subTasks.push(this.loadSlotWithFallback('human_female', fUrls));
+          }
+          return Promise.all(subTasks);
         })
         .catch(() => {
-          this.slots.human.status = 'procedural';
+          if (needMale) this.slots.human.status = 'procedural';
+          if (needFemale) {
+            return this.loadSlotWithFallback('human_female', [
+              'https://assets.babylonjs.com/meshes/HVGirl.glb',
+              'https://cdn.jsdelivr.net/gh/BabylonJS/Assets@master/meshes/HVGirl.glb'
+            ]);
+          }
           this._notifyUI();
           return false;
         });
-      tasks.push(humanTask);
+      tasks.push(validTask);
     }
     return Promise.all(tasks);
   },

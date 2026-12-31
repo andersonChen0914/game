@@ -20,27 +20,16 @@ const ModelFactory = {
     const gltfInst = GLTFAssetManager.instantiateSlot(slotKey);
 
     if (gltfInst) {
+      // 腳底微抬 +0.06m 確保站立於柏油與草坡上絕不陷腳！
+      gltfInst.pivot.position.y += 0.06;
       group.add(gltfInst.pivot);
 
       const tintMats = [];
       const shadowMeshes = [];
-      const procBones = {};
       gltfInst.modelClone.traverse((obj) => {
-        if (obj.isBone) {
-          const bn = (obj.name || '').toLowerCase();
-          if (!procBones.leftUpLeg && /leftupleg|thigh_l|upperleg.*l|l_thigh|left_hip|hip_l/.test(bn)) procBones.leftUpLeg = obj;
-          else if (!procBones.rightUpLeg && /rightupleg|thigh_r|upperleg.*r|r_thigh|right_hip|hip_r/.test(bn)) procBones.rightUpLeg = obj;
-          else if (!procBones.leftLeg && /leftleg$|calf_l|shin_l|lowerleg.*l|left_knee|l_calf/.test(bn)) procBones.leftLeg = obj;
-          else if (!procBones.rightLeg && /rightleg$|calf_r|shin_r|lowerleg.*r|right_knee|r_calf/.test(bn)) procBones.rightLeg = obj;
-          else if (!procBones.leftArm && /leftarm$|upperarm_l|upper_arm.*l|left_shoulder|l_upperarm/.test(bn)) procBones.leftArm = obj;
-          else if (!procBones.rightArm && /rightarm$|upperarm_r|upper_arm.*r|right_shoulder|r_upperarm/.test(bn)) procBones.rightArm = obj;
-          else if (!procBones.leftForeArm && /leftforearm|lowerarm_l|forearm.*l|left_elbow|l_forearm/.test(bn)) procBones.leftForeArm = obj;
-          else if (!procBones.rightForeArm && /rightforearm|lowerarm_r|forearm.*r|right_elbow|r_forearm/.test(bn)) procBones.rightForeArm = obj;
-          else if (!procBones.spine && /spine$|spine1$|spine_01/.test(bn)) procBones.spine = obj;
-        }
         if (!obj.isMesh) return;
         const meshName = (obj.name || '').toLowerCase();
-        // 眼睛、牙齒、睫毛等細部不投射陰影以維持 60 FPS
+        // 眼睛、牙齒、睫毛等細部不投射陰影以維持高 FPS
         obj.castShadow = !/eye|teeth|tongue|lash|brow|mouth|cornea/.test(meshName);
         if (obj.castShadow) shadowMeshes.push(obj);
         obj.receiveShadow = true;
@@ -64,60 +53,14 @@ const ModelFactory = {
         obj.material = Array.isArray(obj.material) ? obj.material.map(cloneMat) : cloneMat(obj.material);
       });
 
-      // 針對無內建動畫的寫實真人骨骼（如 VALID T-Pose 角色）：
-      // 用精確世界座標四元數將雙臂自然垂放至身體兩側，並建立正確前後擺動軸
-      const hasProcBones = !!(procBones.leftUpLeg && procBones.rightUpLeg);
-      if (hasProcBones && (!gltfInst.animations || gltfInst.animations.length === 0)) {
-        gltfInst.pivot.updateMatrixWorld(true);
-        const rootWorldQ = new THREE.Quaternion();
-        gltfInst.pivot.getWorldQuaternion(rootWorldQ);
-
-        const relaxTPoseArm = (armBone, foreBone, sideSign) => {
-          if (!armBone) return;
-          const childRef = foreBone || armBone.children.find(c => c.isBone);
-          if (!childRef) return;
-          const pA = new THREE.Vector3(), pB = new THREE.Vector3();
-          armBone.getWorldPosition(pA);
-          childRef.getWorldPosition(pB);
-          const vArm = pB.sub(pA);
-          if (vArm.lengthSq() < 1e-6) return;
-          vArm.normalize();
-          // 若手臂為水平 T-pose（|y| < 0.65），精確旋轉至自然垂放姿勢
-          if (vArm.y > -0.65) {
-            const vTarget = new THREE.Vector3(sideSign * 0.19, -0.975, 0.05).normalize();
-            const qWorldDelta = new THREE.Quaternion().setFromUnitVectors(vArm, vTarget);
-            const parentWQ = new THREE.Quaternion();
-            if (armBone.parent) armBone.parent.getWorldQuaternion(parentWQ);
-            const qLocalDelta = parentWQ.clone().invert().multiply(qWorldDelta).multiply(parentWQ);
-            armBone.quaternion.premultiply(qLocalDelta);
-            armBone.updateMatrixWorld(true);
-          }
-        };
-        relaxTPoseArm(procBones.leftArm, procBones.leftForeArm, 1);
-        relaxTPoseArm(procBones.rightArm, procBones.rightForeArm, -1);
-
-        // 記錄垂放後的基準四元數，並計算各骨骼對應角色世界 X 軸（前後擺動）的局部旋轉軸
-        gltfInst.pivot.updateMatrixWorld(true);
-        const worldRightAxis = new THREE.Vector3(1, 0, 0);
-        const worldUpAxis = new THREE.Vector3(0, 1, 0);
-        for (const [key, b] of Object.entries(procBones)) {
-          b.userData._restQuat = b.quaternion.clone();
-          const bWQ = new THREE.Quaternion();
-          b.getWorldQuaternion(bWQ);
-          const invBWQ = bWQ.clone().invert();
-          b.userData._swingAxis = worldRightAxis.clone().applyQuaternion(invBWQ).normalize();
-          b.userData._yawAxis = worldUpAxis.clone().applyQuaternion(invBWQ).normalize();
-          if (key === 'leftForeArm' || key === 'rightForeArm') {
-            // 手肘自然微彎
-            const qBend = new THREE.Quaternion().setFromAxisAngle(b.userData._swingAxis, -0.18);
-            b.quaternion.multiply(qBend);
-            b.userData._restQuat = b.quaternion.clone();
-          }
-        }
+      // 優先綁定 14 骨骼生物力學真人動作引擎（自然垂臂、兩相屈膝步態、呼吸、轉頭看路人、重心起伏！）
+      let motionRig = null;
+      const anims = gltfInst.animations || [];
+      if (anims.length === 0 && typeof NPCMotionEngine !== 'undefined') {
+        motionRig = NPCMotionEngine.bindSkeleton(gltfInst.modelClone, gltfInst.pivot);
       }
 
       let mixer = null, idleAction = null, walkAction = null, runAction = null;
-      const anims = gltfInst.animations || [];
       if (anims.length > 0) {
         mixer = new THREE.AnimationMixer(gltfInst.modelClone);
         const valid = anims.filter(a => !/tpose|t-pose|bind|samba|dance/i.test(a.name));
@@ -151,26 +94,23 @@ const ModelFactory = {
       hatGroup.scale.setScalar(0.42);
       group.add(hatGroup);
 
-      // 針對高面數男性骨骼真人（58.7k 面）建立極輕量中遠距 LOD 替身（< 180 面，零骨骼蒙皮），遠處 NPC 自動切換可省 85% GPU 蒙皮負荷！
-      let lodMesh = null;
-      if (!isFemale) {
-        lodMesh = new THREE.Group();
-        const lShirt = new THREE.MeshStandardMaterial({ color: coatHex, roughness: 0.8 });
-        const lPants = new THREE.MeshStandardMaterial({ color: 0x263244, roughness: 0.88 });
-        const lSkin = new THREE.MeshStandardMaterial({ color: 0xe6bc98, roughness: 0.65 });
-        const lHair = new THREE.MeshStandardMaterial({ color: 0x1e1916, roughness: 0.85 });
-        const lBody = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.17, 0.62, 8), lShirt);
-        lBody.position.y = 1.28;
-        const lLegs = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.12, 0.94, 8), lPants);
-        lLegs.position.y = 0.47;
-        const lHead = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), lSkin);
-        lHead.position.y = 1.82;
-        const lCap = new THREE.Mesh(new THREE.SphereGeometry(0.165, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.55), lHair);
-        lCap.position.y = 1.84;
-        lodMesh.add(lBody, lLegs, lHead, lCap);
-        lodMesh.visible = false;
-        group.add(lodMesh);
-      }
+      // 針對所有高面數寫實真人（男/女）建立極輕量中遠距 LOD 替身（< 180 面，零骨骼蒙皮），遠處 NPC 自動切換維持 160+ FPS！
+      const lodMesh = new THREE.Group();
+      const lShirt = new THREE.MeshStandardMaterial({ color: coatHex, roughness: 0.8 });
+      const lPants = new THREE.MeshStandardMaterial({ color: isFemale ? 0x334155 : 0x263244, roughness: 0.88 });
+      const lSkin = new THREE.MeshStandardMaterial({ color: 0xe6bc98, roughness: 0.65 });
+      const lHair = new THREE.MeshStandardMaterial({ color: 0x1e1916, roughness: 0.85 });
+      const lBody = new THREE.Mesh(new THREE.CylinderGeometry(isFemale ? 0.16 : 0.19, 0.16, 0.62, 8), lShirt);
+      lBody.position.y = 1.28;
+      const lLegs = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.11, 0.94, 8), lPants);
+      lLegs.position.y = 0.47;
+      const lHead = new THREE.Mesh(new THREE.SphereGeometry(0.155, 8, 8), lSkin);
+      lHead.position.y = 1.82;
+      const lCap = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.55), lHair);
+      lCap.position.y = 1.84;
+      lodMesh.add(lBody, lLegs, lHead, lCap);
+      lodMesh.visible = false;
+      group.add(lodMesh);
 
       group.userData = {
         isGLTF: true,
@@ -178,7 +118,8 @@ const ModelFactory = {
         pivot: gltfInst.pivot,
         lodMesh,
         mixer,
-        procBones: (!mixer && hasProcBones) ? procBones : null,
+        motionRig,
+        procBones: motionRig ? motionRig.bones : null,
         idleAction,
         walkAction,
         runAction,
@@ -334,6 +275,10 @@ const ModelFactory = {
   setSeatedPose(group, seated) {
     if (!group || !group.userData) return;
     const u = group.userData;
+    if (u.isGLTF && u.motionRig && typeof NPCMotionEngine !== 'undefined') {
+      NPCMotionEngine.setSeated(u.motionRig, seated);
+      return;
+    }
     u.isSeated = !!seated;
     if (u.ring) u.ring.visible = !seated;
 
@@ -473,13 +418,14 @@ const ModelFactory = {
     u.hatType = hatType;
 
     if (u.isGLTF && u.tintMats && u.tintMats.length > 0) {
-      const tint = new THREE.Color(coatHex).lerp(this._whiteCol, 0.42);
+      // 提高角色服裝色調辨識度（白混比例降至 0.18），讓不同女性與市民角色外觀鮮明不撞衫！
+      const tint = new THREE.Color(coatHex).lerp(this._whiteCol, 0.18);
       for (const m of u.tintMats) {
         const base = (m.userData && m.userData.baseColor) ? m.userData.baseColor : this._whiteCol;
         m.color.setRGB(
-          Math.min(1.3, base.r * tint.r * 1.18),
-          Math.min(1.3, base.g * tint.g * 1.18),
-          Math.min(1.3, base.b * tint.b * 1.18)
+          Math.min(1.3, base.r * tint.r * 1.25),
+          Math.min(1.3, base.g * tint.g * 1.25),
+          Math.min(1.3, base.b * tint.b * 1.25)
         );
       }
     } else if (u.bodyMat) {
@@ -498,9 +444,21 @@ const ModelFactory = {
     }
   },
 
-  animateHuman(group, moving, walkPhase, dt, isFast = false, throttle = false) {
+  animateHuman(group, moving, walkPhase, dt, isFast = false, throttle = false, lookAtYaw = 0) {
     if (!group || !group.userData) return;
     const u = group.userData;
+    if (u.isGLTF && u.motionRig && typeof NPCMotionEngine !== 'undefined') {
+      if (throttle) {
+        u._skipFrame = !u._skipFrame;
+        if (u._skipFrame) return;
+        dt *= 2;
+      }
+      NPCMotionEngine.update(u.motionRig, moving, walkPhase, dt, isFast, lookAtYaw);
+      if (u.hatGroup) {
+        u.hatGroup.position.y = u.hatBaseY + (moving ? (0.5 - 0.5 * Math.cos(walkPhase * 2)) * 0.036 : 0);
+      }
+      return;
+    }
     if (u.isGLTF && u.mixer) {
       if (!u.walkAction && !u.runAction && u.idleAction) {
         // 單一走路動畫骨架（如 CesiumMan.glb）：移動時順暢邁步、站立時停在自然站姿
@@ -603,10 +561,10 @@ const ModelFactory = {
       dome.position.y = -0.02;
       hatGroup.add(dome);
     } else if (hatType === 'visor') {
-      // 貼合臉部的細緻科技透明眼鏡（不再出現浮空大藍塊）
-      const m = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 0.45, transparent: true, opacity: 0.72, roughness: 0.15 });
-      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.075, 0.05), m);
-      visor.position.set(0, -0.10, 0.21);
+      // 緊貼鼻樑的細緻透明科技眼鏡（拉近至 z=0.125 徹底消除浮在臉前的藍方塊！）
+      const m = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 0.3, transparent: true, opacity: 0.58, roughness: 0.15 });
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.055, 0.03), m);
+      visor.position.set(0, -0.075, 0.125);
       hatGroup.add(visor);
     } else if (hatType === 'bun') {
       const m = new THREE.MeshStandardMaterial({ color: 0x3b2f2f, roughness: 0.8 });
@@ -614,15 +572,15 @@ const ModelFactory = {
       bun.position.set(0, 0.05, -0.22);
       hatGroup.add(bun);
     } else if (hatType === 'shades') {
-      // 貼合鼻樑的雙鏡片墨鏡（左右鏡片＋中橋，絕不浮空突出）
+      // 緊貼鼻樑的雙鏡片墨鏡（左右鏡片＋中橋，絕不浮空突出）
       const m = new THREE.MeshStandardMaterial({ color: 0x090d16, metalness: 0.82, roughness: 0.18 });
-      const lensGeo = new THREE.BoxGeometry(0.14, 0.075, 0.035);
+      const lensGeo = new THREE.BoxGeometry(0.12, 0.06, 0.025);
       const lLens = new THREE.Mesh(lensGeo, m);
-      lLens.position.set(-0.085, -0.10, 0.21);
+      lLens.position.set(-0.072, -0.075, 0.13);
       const rLens = new THREE.Mesh(lensGeo, m);
-      rLens.position.set(0.085, -0.10, 0.21);
-      const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.022, 0.03), m);
-      bridge.position.set(0, -0.09, 0.215);
+      rLens.position.set(0.072, -0.075, 0.13);
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.018, 0.022), m);
+      bridge.position.set(0, -0.07, 0.135);
       hatGroup.add(lLens, rLens, bridge);
     }
   },
@@ -806,6 +764,57 @@ const ModelFactory = {
     g.add(trunk, c1, c2);
     g.position.set(x, 0, z);
     g.scale.setScalar(scale);
+    return g;
+  },
+
+  /**
+   * 建立 GTA 街頭撿取與玩家手持 3D 武器模型（手槍／MP5 衝鋒槍／鎮暴霰彈槍）
+   */
+  createWeaponMesh(weaponId = 'pistol', isPickup = false) {
+    const g = new THREE.Group();
+    const metalMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.78, roughness: 0.28 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.72, metalness: 0.25 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.7 });
+    const accentHex = (typeof WEAPON_CATALOG !== 'undefined' && WEAPON_CATALOG[weaponId]) ? WEAPON_CATALOG[weaponId].colorHex : 0x38bdf8;
+    const glowMat = new THREE.MeshStandardMaterial({ color: accentHex, emissive: accentHex, emissiveIntensity: isPickup ? 1.6 : 0.4, roughness: 0.3 });
+
+    if (weaponId === 'shotgun') {
+      const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.88), metalMat);
+      barrel.position.set(0, 0.05, 0.24);
+      const pump = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.09, 0.28), woodMat);
+      pump.position.set(0, 0.01, 0.32);
+      const stock = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.14, 0.34), woodMat);
+      stock.position.set(0, -0.02, -0.22);
+      g.add(barrel, pump, stock);
+    } else if (weaponId === 'smg') {
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.13, 0.56), metalMat);
+      body.position.set(0, 0.04, 0.12);
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.22, 8), metalMat);
+      barrel.rotation.x = Math.PI / 2;
+      barrel.position.set(0, 0.05, 0.46);
+      const mag = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.24, 0.07), darkMat);
+      mag.rotation.x = 0.22;
+      mag.position.set(0, -0.10, 0.20);
+      const grip = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.17, 0.075), darkMat);
+      grip.rotation.x = -0.24;
+      grip.position.set(0, -0.08, -0.05);
+      g.add(body, barrel, mag, grip);
+    } else {
+      const slide = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.085, 0.34), metalMat);
+      slide.position.set(0, 0.04, 0.10);
+      const grip = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.16, 0.08), darkMat);
+      grip.rotation.x = -0.24;
+      grip.position.set(0, -0.07, -0.02);
+      g.add(slide, grip);
+    }
+
+    if (isPickup) {
+      // 街頭掉落武器加微光瞄準點方便遠距辨識（無浮誇大光圈）
+      const sight = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.04, 0.14), glowMat);
+      sight.position.set(0, 0.11, 0.14);
+      g.add(sight);
+      g.scale.setScalar(1.45);
+    }
     return g;
   },
 

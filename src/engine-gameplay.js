@@ -120,7 +120,8 @@ attachEngineMethods(class GameplayEngineMixin {
     }
     this.player.group.scale.setScalar(1);
     this.player.group.rotation.set(0, this.player.facing || 0, 0);
-    this.player.group.position.set(to3DX(this.player.x), 0, to3DZ(this.player.y));
+    const pGy = this.getSurfaceY ? this.getSurfaceY(this.player.x, this.player.y) : 0;
+    this.player.group.position.set(to3DX(this.player.x), pGy, to3DZ(this.player.y));
     this.player.group.visible = true;
     ModelFactory.setSeatedPose(this.player.humanMesh, false);
     this.player.inVehicle = null;
@@ -150,6 +151,7 @@ attachEngineMethods(class GameplayEngineMixin {
   }
 
   handlePlayerWasted(sourceName = '警方火力') {
+    if (typeof this.clearAllKeys === 'function') this.clearAllKeys();
     this.detachPlayerFromVehicle();
     if (this.bullets) {
       for (const b of this.bullets) {
@@ -176,7 +178,8 @@ attachEngineMethods(class GameplayEngineMixin {
     }
     this.player.form = 'human';
     this.syncPlayerFormVisibility();
-    this.player.group.position.set(to3DX(this.player.x), 0, to3DZ(this.player.y));
+    const wGy = this.getSurfaceY ? this.getSurfaceY(this.player.x, this.player.y) : 0;
+    this.player.group.position.set(to3DX(this.player.x), wGy, to3DZ(this.player.y));
     this.npcs.forEach(n => { n.suspicion = Math.min(n.suspicion || 0, 20); });
 
     audio.playAlert();
@@ -292,7 +295,8 @@ attachEngineMethods(class GameplayEngineMixin {
   attachNpcMesh(npc) {
     const fac = FACTIONS[npc.faction] || FACTIONS.citizen;
     npc.mesh = ModelFactory.createHumanMesh(npc.coatHex || 0x334155, fac.hex, npc.hatType || 'none', !!npc.female);
-    npc.mesh.position.set(to3DX(npc.x), 0, to3DZ(npc.y));
+    const nGy = this.getSurfaceY ? this.getSurfaceY(npc.x, npc.y) : 0;
+    npc.mesh.position.set(to3DX(npc.x), nGy, to3DZ(npc.y));
     this.entityGroup.add(npc.mesh);
   }
 
@@ -334,10 +338,16 @@ attachEngineMethods(class GameplayEngineMixin {
     this.searchlights = [];
     this.impactParticles = [];
     this.bullets = [];
+    this.weaponPickups = [];
     this.damageFlash = 0;
     this.player.hp = 100;
     this.player.maxHp = 100;
     this.player.lastDamageTime = 0;
+    this.player.weapons = {};
+    this.player.equippedWeapon = null;
+    this.player.fireCd = 0;
+    this.player.firingHeld = false;
+    this.updatePlayerWeaponMesh();
     this.camShake = 0;
     this.smallTalkCooldown = 8;
     this.labelsLayer.innerHTML = '';
@@ -411,6 +421,153 @@ attachEngineMethods(class GameplayEngineMixin {
     this.player.humanMesh.visible = this.player.form === 'human';
     this.player.alienMesh.visible = this.player.form === 'true';
     this.player.propMesh.visible = this.player.form === 'prop';
+    if (this.player.weaponMesh) {
+      this.player.weaponMesh.visible = this.player.form === 'human' && !this.player.inVehicle && !!this.player.equippedWeapon;
+    }
+  }
+
+  // ---------- GTA 武器撿取、切換與開火反擊系統 ----------
+  pickupWeapon(weaponId, ammo = 18) {
+    const def = WEAPON_CATALOG[weaponId];
+    if (!def) return;
+    if (!this.player.weapons) this.player.weapons = {};
+    const isNew = !this.player.weapons[weaponId];
+    this.player.weapons[weaponId] = (this.player.weapons[weaponId] || 0) + ammo;
+    if (!this.player.equippedWeapon || isNew) {
+      this.player.equippedWeapon = weaponId;
+      this.updatePlayerWeaponMesh();
+    }
+    audio.playSuccess();
+    this.spawnFloatText(this.player.x, this.player.y, `${def.icon} +${def.name} (${ammo}發)`, '#fde047', 3.0);
+    this.showToast(`${def.icon} 拾取【${def.name}】+${ammo} 發子彈！（左鍵／[J] 開槍，[1/2/3] 切槍，[0] 收槍）`, 'amber');
+    this.addLog(`🔫 街頭拾取武器：${def.name}（+${ammo} 發彈藥）`);
+    this.updateWeaponHUD();
+  }
+
+  equipWeapon(weaponId) {
+    if (!weaponId) {
+      this.player.equippedWeapon = null;
+      this.updatePlayerWeaponMesh();
+      this.showToast('✋ 已收起武器（徒手）', 'teal');
+      this.updateWeaponHUD();
+      return;
+    }
+    const def = WEAPON_CATALOG[weaponId];
+    if (!def || !this.player.weapons || !(this.player.weapons[weaponId] > 0)) {
+      this.showToast(`尚未取得【${def ? def.name : weaponId}】或彈藥已用盡！`, 'amber');
+      return;
+    }
+    this.player.equippedWeapon = weaponId;
+    this.updatePlayerWeaponMesh();
+    audio.playTone(420, 'triangle', 0.06, 0.07, 620);
+    this.showToast(`${def.icon} 切換武器：【${def.name}】（剩餘 ${this.player.weapons[weaponId]} 發）`, 'teal');
+    this.updateWeaponHUD();
+  }
+
+  firePlayerWeapon() {
+    if (this.paused || !this.running || this.player.inVehicle) return;
+    if ((this.player.fireCd || 0) > 0) return;
+    const wId = this.player.equippedWeapon;
+    if (!wId || !WEAPON_CATALOG[wId]) {
+      if (!this._noGunWarnCd || performance.now() - this._noGunWarnCd > 1800) {
+        this._noGunWarnCd = performance.now();
+        this.showToast('尚未裝備武器！先在街頭撿取掉落槍枝，或撞倒警員奪槍！', 'amber');
+      }
+      return;
+    }
+    const def = WEAPON_CATALOG[wId];
+    const ammo = (this.player.weapons && this.player.weapons[wId]) || 0;
+    if (ammo <= 0) {
+      this.showToast(`🔫 【${def.name}】彈藥耗盡！按 [1/2/3] 切換其他武器或撿取彈藥！`, 'amber');
+      this.player.equippedWeapon = null;
+      this.updatePlayerWeaponMesh();
+      this.updateWeaponHUD();
+      return;
+    }
+
+    // 若處於盆栽／外星真身狀態開火，自動切回人類戰鬥姿態
+    if (this.player.form !== 'human') {
+      this.player.form = 'human';
+      this.syncPlayerFormVisibility();
+      this.updateIdentityUI();
+    }
+
+    this.player.weapons[wId] = ammo - 1;
+    this.player.fireCd = def.fireRate;
+
+    // 精準 3D 準星射線收斂（FPS／GTA 越肩標準做法）：從攝影機正中央準星 (0,0) 發射真實 3D 射線，
+    // 找出準星所指的精確 3D 世界點（NPC／車輛／建築牆面／地面），子彈直接從槍口 100% 射向該點，絕不亂飄、不亂吸附！
+    const aimHit = this.raycastCrosshair3D();
+    const target3D = aimHit.point3D;
+
+    const muzzleYaw = Math.atan2(target3D.x - to3DX(this.player.x), target3D.z - to3DZ(this.player.y));
+    this.player.facing = muzzleYaw;
+    this.player.group.rotation.y = muzzleYaw;
+
+    // 槍口 3D 座標（略微靠右肩前伸並貼合真實地形／橋面高度）
+    const pGy = this.getSurfaceY ? this.getSurfaceY(this.player.x, this.player.y) : 0;
+    const rightX = Math.cos(muzzleYaw), rightZ = -Math.sin(muzzleYaw);
+    const fwdX = Math.sin(muzzleYaw), fwdZ = Math.cos(muzzleYaw);
+    const mx3 = to3DX(this.player.x) - rightX * 0.22 + fwdX * 0.55;
+    const my3 = pGy + 1.38;
+    const mz3 = to3DZ(this.player.y) - rightZ * 0.22 + fwdZ * 0.55;
+
+    const baseDir3 = new THREE.Vector3(target3D.x - mx3, target3D.y - my3, target3D.z - mz3);
+    if (baseDir3.lengthSq() < 1e-4) {
+      baseDir3.set(fwdX, 0, fwdZ);
+    }
+    baseDir3.normalize();
+
+    if (!this.bullets) this.bullets = [];
+
+    // 槍口火光粒子
+    const muzzle = new THREE.Mesh(this.sharedMuzzleGeo, this.sharedMuzzleMat);
+    muzzle.position.set(mx3, my3, mz3);
+    this.fxGroup.add(muzzle);
+    this.impactParticles.push({
+      mesh: muzzle, kind: 'spark',
+      vx: 0, vy: 0, vz: 0, life: 0.07, maxLife: 0.07
+    });
+
+    const spd3 = def.speed * SCALE; // 3D 世界每秒移動公尺數
+    for (let p = 0; p < def.pellets; p++) {
+      const dir = baseDir3.clone();
+      if (def.spread > 0) {
+        dir.x += (Math.random() - 0.5) * def.spread;
+        dir.y += (Math.random() - 0.5) * def.spread * 0.65;
+        dir.z += (Math.random() - 0.5) * def.spread;
+        dir.normalize();
+      }
+      const mesh = new THREE.Mesh(this.sharedBulletGeo, this.sharedPlayerBulletMat);
+      mesh.position.set(mx3, my3, mz3);
+      mesh.lookAt(mx3 + dir.x, my3 + dir.y, mz3 + dir.z);
+      this.fxGroup.add(mesh);
+      this.bullets.push({
+        fromPlayer: true,
+        x: mx3 / SCALE,
+        y: mz3 / SCALE,
+        y3d: my3,
+        vx: (dir.x * spd3) / SCALE,
+        vy: (dir.z * spd3) / SCALE,
+        vy3d: dir.y * spd3,
+        life: def.life,
+        dmg: def.dmg,
+        weaponName: def.name,
+        mesh
+      });
+    }
+
+    audio.playGunshot();
+    this.camShake = Math.max(this.camShake, wId === 'shotgun' ? 0.16 : 0.04);
+
+    // 公開場合開槍若附近有目擊市民或警員會觸發報警通緝
+    if (this.mode === 'town' && this.wantedStars === 0) {
+      const witness = this.npcs.find(n => !n.ko && Math.hypot(n.x - this.player.x, n.y - this.player.y) < 340);
+      if (witness) {
+        this.addWantedStars(1, `🚨 ${witness.name} 聽見槍聲嚇壞報警！通緝 +1★！`);
+      }
+    }
+    this.updateWeaponHUD();
   }
 
   // ---------- 切換至 3D 地下國安收容實驗室 ----------
@@ -861,7 +1018,8 @@ attachEngineMethods(class GameplayEngineMixin {
     if (this.paused || !this.running || this.mode !== 'town') return;
     if (this.player.inVehicle) {
       const veh = this.player.inVehicle;
-      // 計算車輛左右車門下車點並透過實體碰撞修正，確保絕不卡進牆壁或其他車輛
+      const vRefY = veh.y3d !== undefined ? veh.y3d : null;
+      // 計算車輛左右／前後下車點並透過實體碰撞與深水檢測，確保下車永遠站在安全路面絕不卡死！
       const cosH = Math.cos(veh.heading), sinH = Math.sin(veh.heading);
       const candidates = [
         [veh.x + cosH * 46, veh.y - sinH * 46],
@@ -871,8 +1029,9 @@ attachEngineMethods(class GameplayEngineMixin {
       ];
       let placed = false;
       for (const [cx, cy] of candidates) {
-        if (!this.isBlocked(cx, cy, 17, veh)) {
-          const res = this.resolveCircleWorld(cx, cy, this.player.radius, null);
+        const res = this.resolveCircleWorld(cx, cy, this.player.radius, veh, vRefY);
+        const badWater = this.isInDeepWater && this.isInDeepWater(res.x, res.y, vRefY);
+        if (!this._isInsideStaticBuilding(res.x, res.y) && !badWater) {
           this.player.x = res.x;
           this.player.y = res.y;
           placed = true;
@@ -880,10 +1039,10 @@ attachEngineMethods(class GameplayEngineMixin {
         }
       }
       if (!placed) {
-        const res = this.resolveCircleWorld(veh.x + cosH * 48, veh.y - sinH * 48, this.player.radius, null);
-        this.player.x = res.x;
-        this.player.y = res.y;
+        this.player.x = veh.x;
+        this.player.y = veh.y;
       }
+      this.player.y3d = this.getSurfaceY ? this.getSurfaceY(this.player.x, this.player.y, vRefY) : 0;
       veh.vx *= 0.25;
       veh.vy *= 0.25;
       veh.speed *= 0.25;

@@ -41,10 +41,12 @@ class GameEngine3D {
     this.sharedSmokeGeo = new THREE.SphereGeometry(0.17, 7, 7);
     this.sharedBulletGeo = new THREE.BoxGeometry(0.08, 0.08, 0.68);
     this.sharedBulletMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+    this.sharedPlayerBulletMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
     this.sharedMuzzleGeo = new THREE.SphereGeometry(0.24, 6, 6);
     this.sharedMuzzleMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.92 });
     this.sharedBulletGeo.userData = { sharedGLTF: true };
     this.sharedBulletMat.userData = { sharedGLTF: true };
+    this.sharedPlayerBulletMat.userData = { sharedGLTF: true };
     this.sharedMuzzleGeo.userData = { sharedGLTF: true };
     this.sharedMuzzleMat.userData = { sharedGLTF: true };
     this.sharedSparkMats = [
@@ -99,6 +101,7 @@ class GameEngine3D {
     this.dynamicProps = [];
     this.impactParticles = [];
     this.bullets = [];
+    this.weaponPickups = [];
     this.damageFlash = 0;
     this.osmMapData = null; // 若非 null，表示目前處於即時 OpenStreetMap 實景街區模式
 
@@ -150,9 +153,10 @@ class GameEngine3D {
     this.mode = 'town'; // 'town' | 'lab'
     this.day = 1;
     this.time = 0.34;
+    // 真實舒適的日夜循環節奏：預設 600 秒（10 分鐘 = 完整 24 小時，不再幾十秒就忽明忽暗！）
     this.dayLengthSec = (this.debugPerf && Number.isFinite(this._daylenOverride) && this._daylenOverride >= 5)
       ? this._daylenOverride
-      : 90;
+      : 600;
 
     this.cash = 1500;
     this.wantedStars = 0;
@@ -195,6 +199,11 @@ class GameEngine3D {
       hp: 100,
       maxHp: 100,
       lastDamageTime: 0,
+      weapons: {},
+      equippedWeapon: null,
+      fireCd: 0,
+      firingHeld: false,
+      weaponMesh: null,
       form: 'human', // 'human' | 'prop' | 'true'
       inVehicle: null,
       disguiseId: null,
@@ -240,6 +249,8 @@ class GameEngine3D {
     this.setupPlayer3D();
     this.setupSharedMarkers();
     this.initBindings();
+    if (typeof this.initHardwareAccel === 'function') this.initHardwareAccel();
+    if (typeof this.initFullMap === 'function') this.initFullMap();
     this.resize();
 
     // 預先產生核心與 6 種台北街景 PBR 貼圖，避免進入街區串流瞬間主執行緒卡頓
@@ -744,6 +755,43 @@ class GameEngine3D {
         radius: 10,
         sleeping: true
       });
+    }
+  }
+
+  // 在台北街頭或倒地員警身旁生成可撿取的 3D 武器掉落物
+  spawnWeaponPickup(weaponId, x, y, ammoOverride = null) {
+    const def = WEAPON_CATALOG[weaponId];
+    if (!def) return;
+    if (!this.weaponPickups) this.weaponPickups = [];
+    const safe = this.resolveCircleStatic(x, y, 16);
+    const mesh = ModelFactory.createWeaponMesh(weaponId, true);
+    mesh.position.set(to3DX(safe.x), 0.72, to3DZ(safe.y));
+    this.worldGroup.add(mesh);
+    this.weaponPickups.push({
+      id: `wp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      weaponId,
+      ammo: ammoOverride !== null ? ammoOverride : def.pickupAmmo,
+      x: safe.x,
+      y: safe.y,
+      phase: Math.random() * Math.PI * 2,
+      mesh
+    });
+  }
+
+  // 更新玩家右手裝備的 3D 槍枝模型顯示
+  updatePlayerWeaponMesh() {
+    if (this.player.weaponMesh) {
+      this.player.group.remove(this.player.weaponMesh);
+      this.disposeObject3D(this.player.weaponMesh);
+      this.player.weaponMesh = null;
+    }
+    const wId = this.player.equippedWeapon;
+    if (wId && WEAPON_CATALOG[wId]) {
+      const wm = ModelFactory.createWeaponMesh(wId, false);
+      wm.position.set(-0.24, 1.32, 0.34);
+      wm.visible = this.player.form === 'human' && !this.player.inVehicle;
+      this.player.group.add(wm);
+      this.player.weaponMesh = wm;
     }
   }
 }

@@ -7,15 +7,19 @@ attachEngineMethods(class PhysicsEngineMixin {
       return;
     }
 
-    // 日夜時間與動態 3D 光照
+    // 日夜時間與動態 3D 光照（午夜 00:00 靜默換日，清晨 06:00 真正天亮時才顯示「破曉」通知！）
     if (this.mode === 'town') {
       const prevNight = this.isNight();
+      const prevTime = this.time;
       this.time += dt / this.dayLengthSec;
       if (this.time >= 1) {
         this.time -= 1;
         this.day++;
-        this.showToast(`🌅 第 ${this.day} 天破曉！小鎮結算昨日情報。`, 'teal');
-        this.addLog(`🌅 進入第 ${this.day} 天。`);
+        this.addLog(`🌙 進入第 ${this.day} 天午夜。`);
+      }
+      if (prevTime < 0.25 && this.time >= 0.25) {
+        this.showToast(`🌅 第 ${this.day} 天破曉！晨曦降臨台北街頭。`, 'teal');
+        this.addLog(`🌅 第 ${this.day} 天破曉（06:00）。`);
         if (this.tech >= 40) this.dispatchEvent('METRIC_CHANGE', { alert: -4 });
       }
       if (!prevNight && this.isNight()) {
@@ -67,17 +71,25 @@ attachEngineMethods(class PhysicsEngineMixin {
       if (dmgEl) dmgEl.style.opacity = this.damageFlash.toFixed(2);
     }
 
-    // 全場載具剛體碰撞物理、AI 車流巡航、OSM 即時串流、警用子彈彈道與可撞飛三角錐模擬
+    // 武器射擊冷卻與按住連發（MP5 衝鋒槍支援按住左鍵／J 掃射！）
+    if ((this.player.fireCd || 0) > 0) this.player.fireCd = Math.max(0, this.player.fireCd - dt);
+    if (this.player.firingHeld && !this.player.inVehicle && this.player.equippedWeapon) {
+      this.firePlayerWeapon();
+    }
+
+    // 全場載具剛體碰撞物理、AI 車流巡航、OSM 即時串流、武器掉落撿取、雙向彈道與可撞飛三角錐模擬
     if (this.mode === 'town') {
       if (this.osmMapData) this.updateOSMStreaming(dt);
       this.updateVehiclesPhysics(dt, elapsed);
       this.updateDynamicProps(dt);
+      this.updateWeaponPickups(dt, elapsed);
       this.updateTownNPCs(dt);
       this.updateBullets(dt);
       this.updateSearchlights(dt, elapsed);
       this.updateActiveQuest(dt, elapsed);
     } else {
       this.updateLabScene(dt);
+      this.updateBullets(dt);
     }
 
     this.update3DFX(dt, elapsed);
@@ -180,11 +192,12 @@ attachEngineMethods(class PhysicsEngineMixin {
 
     let throttle = 0;
     let steer = 0;
-    if (this.keys['w'] || this.keys['arrowup']) throttle += 1;
-    if (this.keys['s'] || this.keys['arrowdown']) throttle -= 1;
-    if (this.keys['a'] || this.keys['arrowleft']) steer += 1;
-    if (this.keys['d'] || this.keys['arrowright']) steer -= 1;
-    const handbrake = !!this.keys[' '];
+    const c = this.codes || {};
+    if (c['KeyW'] || c['ArrowUp']) throttle += 1;
+    if (c['KeyS'] || c['ArrowDown']) throttle -= 1;
+    if (c['KeyA'] || c['ArrowLeft']) steer += 1;
+    if (c['KeyD'] || c['ArrowRight']) steer -= 1;
+    const handbrake = !!c['Space'];
     this.player.moveTarget = null;
     if (this.moveMarker) this.moveMarker.visible = false;
 
@@ -250,11 +263,12 @@ attachEngineMethods(class PhysicsEngineMixin {
   spawnCrashFX(x, y, intensity = 0.7) {
     const sparkCount = Math.min(16, Math.max(5, Math.round(6 + intensity * 12)));
     const sx3 = to3DX(x), sz3 = to3DZ(y);
+    const gy = this.getSurfaceY ? this.getSurfaceY(x, y) : 0;
     for (let i = 0; i < sparkCount; i++) {
       if (this.impactParticles.length >= 85) break;
       const mat = this.sharedSparkMats[i % this.sharedSparkMats.length];
       const m = new THREE.Mesh(this.sharedSparkGeo, mat);
-      m.position.set(sx3, 0.55 + Math.random() * 0.35, sz3);
+      m.position.set(sx3, gy + 0.55 + Math.random() * 0.35, sz3);
       const ang = Math.random() * Math.PI * 2;
       const spd = (3.5 + Math.random() * 7.5) * (0.6 + intensity * 0.8);
       this.fxGroup.add(m);
@@ -278,7 +292,8 @@ attachEngineMethods(class PhysicsEngineMixin {
     if (this.impactParticles.length >= 85) return;
     const mat = this.sharedSmokeMats[dark ? 1 : 0];
     const m = new THREE.Mesh(this.sharedSmokeGeo, mat);
-    m.position.set(to3DX(x), y3d, to3DZ(y));
+    const gy = this.getSurfaceY ? this.getSurfaceY(x, y) : 0;
+    m.position.set(to3DX(x), gy + y3d, to3DZ(y));
     m.scale.setScalar(0.55 + Math.random() * 0.45);
     this.fxGroup.add(m);
     this.impactParticles.push({
@@ -398,7 +413,19 @@ attachEngineMethods(class PhysicsEngineMixin {
         }
       }
 
-      // 2. 高速防穿牆分段積分＋三點車身（車頭／車中／車尾）實體碰撞解析＋穿牆硬回滾保護
+      if (v.y3d === undefined) v.y3d = this.getTerrainY ? this.getTerrainY(v.x, v.y) : 0;
+
+      // 1.5 真實台灣山路坡度重力（依車輛目前高度 v.y3d 取樣，經過高架橋下絕不誤抓橋面坡度！）
+      if (this.osmMapData && this.getGroundSlope) {
+        const sl = this.getGroundSlope(v.x, v.y, v.heading, v.y3d);
+        if (Math.abs(sl.fwd) > 0.025 && (v === this.player.inVehicle || Math.hypot(v.vx, v.vy) > 12)) {
+          const sfx = Math.sin(v.heading), sfy = Math.cos(v.heading);
+          v.vx -= sfx * sl.fwd * 240 * dt;
+          v.vy -= sfy * sl.fwd * 240 * dt;
+        }
+      }
+
+      // 2. 高速防穿牆分段積分＋三點車身實體碰撞＋深水阻擋（實體護欄由 bridgeRails 滑順反彈，絕不硬鎖卡死！）
       const prevVx = v.x, prevVy = v.y, prevVh = v.heading;
       const subSteps = Math.max(1, Math.min(6, Math.ceil(Math.hypot(v.vx, v.vy) * dt / 12)));
       const subDt = dt / subSteps;
@@ -410,11 +437,26 @@ attachEngineMethods(class PhysicsEngineMixin {
         v.angVel *= Math.exp(-subDt * 4.5);
         if (Math.abs(v.angVel) < 0.005) v.angVel = 0;
         this._resolveVehicleStatic(v, true);
-        if (this._isVehicleInsideBuilding(v)) {
+        if (this._isVehicleInsideBuilding(v) && !this._isVehicleInsideBuilding({ x: sx, y: sy, heading: sh, variant: v.variant })) {
           v.x = sx; v.y = sy; v.heading = sh;
           v.vx *= -0.15; v.vy *= -0.15; v.angVel = 0;
           this._resolveVehicleStatic(v, false);
           break;
+        }
+        if (this.isInDeepWater && this.isInDeepWater(v.x, v.y, v.y3d) && !this.isInDeepWater(sx, sy, v.y3d)) {
+          v.x = sx; v.y = sy; v.heading = sh;
+          v.vx *= -0.22; v.vy *= -0.22; v.angVel = 0;
+          if (v === this.player.inVehicle && (!this._waterWarnCd || performance.now() - this._waterWarnCd > 2200)) {
+            this._waterWarnCd = performance.now();
+            this.showToast('🌊 前方為河川／海岸深水區，請行駛跨河大橋或沿道路通行！', 'teal');
+          }
+          break;
+        }
+        // 平滑立體表面高度追蹤（若離開橋面邊緣自然受重力降回地面，絕不空中卡死！）
+        if (this.getSurfaceY) {
+          const targetY = this.getSurfaceY(v.x, v.y, v.y3d);
+          if (targetY < v.y3d - 0.35) v.y3d = Math.max(targetY, v.y3d - 14 * subDt);
+          else v.y3d = targetY;
         }
       }
       if (this._isVehicleInsideBuilding(v) && !this._isVehicleInsideBuilding({ x: prevVx, y: prevVy, heading: prevVh, variant: v.variant })) {
@@ -530,7 +572,11 @@ attachEngineMethods(class PhysicsEngineMixin {
       v.bodyPitch = Math.max(-0.24, Math.min(0.24, v.bodyPitch + v.pitchVel * dt));
       v.bodyRoll  = Math.max(-0.26, Math.min(0.26, v.bodyRoll + v.rollVel * dt));
 
-      v.holder.position.set(to3DX(v.x), 0.05, to3DZ(v.y));
+      const targetSurfY = this.getSurfaceY ? this.getSurfaceY(v.x, v.y, v.y3d) : 0;
+      if (targetSurfY < v.y3d - 0.35) v.y3d = Math.max(targetSurfY, v.y3d - 14 * dt);
+      else v.y3d = targetSurfY;
+      const surfY = v.y3d;
+      v.holder.position.set(to3DX(v.x), surfY + 0.05, to3DZ(v.y));
       v.holder.rotation.y = v.heading;
       // 距離剔除＋近距陰影開關：遠距高面數載具不繪製也不投射陰影以維持高 FPS（駕駛中車輛與 75m 內車輛皆完整可見）
       const vCamDist = Math.hypot(to3DX(v.x) - this.camLookAt.x, to3DZ(v.y) - this.camLookAt.z);
@@ -545,8 +591,18 @@ attachEngineMethods(class PhysicsEngineMixin {
         });
       }
       if (v.chassisPivot) {
-        v.chassisPivot.rotation.x = v.bodyPitch;
-        v.chassisPivot.rotation.z = v.bodyRoll;
+        if (this.osmMapData && this.getGroundSlope) {
+          const sl = this.getGroundSlope(v.x, v.y, v.heading, v.y3d);
+          const tPitch = -Math.atan(sl.fwd);
+          const tRoll = Math.atan(sl.right);
+          v.slopePitch = (v.slopePitch || 0) + (tPitch - (v.slopePitch || 0)) * Math.min(1, dt * 10);
+          v.slopeRoll = (v.slopeRoll || 0) + (tRoll - (v.slopeRoll || 0)) * Math.min(1, dt * 10);
+        } else {
+          v.slopePitch = 0;
+          v.slopeRoll = 0;
+        }
+        v.chassisPivot.rotation.x = v.bodyPitch + v.slopePitch;
+        v.chassisPivot.rotation.z = v.bodyRoll + v.slopeRoll;
       }
 
       // 車輛受損引擎蓋持續冒煙
@@ -586,6 +642,9 @@ attachEngineMethods(class PhysicsEngineMixin {
             if (npc.hp <= 0) {
               npc.ko = true;
               npc.koTimer = 45;
+              if (npc.isEnforcer) {
+                this.spawnWeaponPickup(npc.isAgent ? 'smg' : 'pistol', npc.x + 12, npc.y + 12);
+              }
               if (v === this.player.inVehicle) {
                 audio.playCrash(0.65);
                 this.camShake = Math.max(this.camShake, 0.45);
@@ -622,6 +681,9 @@ attachEngineMethods(class PhysicsEngineMixin {
                   npc.koTimer = 45;
                   npc.knockVx = 0;
                   npc.knockVy = 0;
+                  if (npc.isEnforcer) {
+                    this.spawnWeaponPickup(npc.isAgent ? 'smg' : 'pistol', npc.x + 12, npc.y + 12);
+                  }
                   if (v === this.player.inVehicle) {
                     this.spawnFloatText(npc.x, npc.y, '💀 遭反覆輾壓身亡！', '#ef4444', 3.2);
                     this.addWantedStars(1, `🚨 反覆輾壓致 ${npc.name} 死亡！警網升級通緝！`);
@@ -648,14 +710,15 @@ attachEngineMethods(class PhysicsEngineMixin {
       }
     }
 
-    // 同步玩家邏輯座標到所駕駛車輛（3D 模型已掛載於車內駕駛座，無須改寫局部座標）
+    // 同步玩家邏輯座標與立體高度到所駕駛車輛
     if (this.player.inVehicle) {
       const pv = this.player.inVehicle;
       this.player.x = pv.x;
       this.player.y = pv.y;
+      this.player.y3d = pv.y3d || 0;
       this.player.facing = pv.heading;
       if (this.player.group.parent === this.scene) {
-        this.player.group.position.set(to3DX(pv.x), 0, to3DZ(pv.y));
+        this.player.group.position.set(to3DX(pv.x), this.player.y3d, to3DZ(pv.y));
       }
     }
   }
@@ -672,10 +735,11 @@ attachEngineMethods(class PhysicsEngineMixin {
     return false;
   }
 
-  // 三點車身（車頭／車中／車尾）靜態建築與燈桿實體碰撞解析，杜絕車輛邊角或高速穿牆
+  // 三點車身（車頭／車中／車尾）靜態建築、燈桿與橋樑 3D 水泥護欄實體碰撞解析，杜絕車輛邊角或護欄破圖
   _resolveVehicleStatic(v, applyImpulse = true) {
     const halfOff = v.variant === 'truck' ? 27 : 24;
     const bumpR = v.variant === 'truck' ? 22 : 20;
+    const vY = v.y3d !== undefined ? v.y3d : null;
     for (let iter = 0; iter < 4; iter++) {
       let anyHit = false;
       const fx = Math.sin(v.heading), fy = Math.cos(v.heading);
@@ -683,7 +747,7 @@ attachEngineMethods(class PhysicsEngineMixin {
       for (const endSign of [1, 0, -1]) {
         const bx = v.x + fx * halfOff * endSign;
         const by = v.y + fy * halfOff * endSign;
-        const res = this.resolveCircleStatic(bx, by, bumpR);
+        const res = this.resolveCircleStatic(bx, by, bumpR, vY);
         if (res.hit) {
           anyHit = true;
           v.x += (res.x - bx);
@@ -761,7 +825,16 @@ attachEngineMethods(class PhysicsEngineMixin {
         }
       }
 
-      if (p.sleeping) continue;
+      if (p.sleeping) {
+        if (this.osmMapData && this.getSurfaceY) {
+          const gy = this.getSurfaceY(p.x, p.y) + 0.10;
+          if (Math.abs(p.mesh.position.y - gy) > 0.05) {
+            p.z3d = gy;
+            p.mesh.position.y = gy;
+          }
+        }
+        continue;
+      }
 
       p.x += p.vx * dt;
       p.y += p.vy * dt;
@@ -782,8 +855,9 @@ attachEngineMethods(class PhysicsEngineMixin {
         }
       }
 
-      // 落地彈跳與翻倒摩擦停止
-      const floorY = Math.abs(Math.sin(p.rotX)) > 0.5 || Math.abs(Math.sin(p.rotZ)) > 0.5 ? 0.16 : 0.04;
+      // 落地彈跳與翻倒摩擦停止（底座齊平 0.18m 柏油路面上緣，絕不半截陷進路面！）
+      const propSurfY = this.getSurfaceY ? this.getSurfaceY(p.x, p.y) : 0;
+      const floorY = propSurfY + (Math.abs(Math.sin(p.rotX)) > 0.5 || Math.abs(Math.sin(p.rotZ)) > 0.5 ? 0.22 : 0.10);
       if (p.z3d <= floorY) {
         p.z3d = floorY;
         if (p.vz < -1.2) {
@@ -812,12 +886,13 @@ attachEngineMethods(class PhysicsEngineMixin {
   }
 
   updatePlayerMovement(dt, elapsed) {
-    // 純鍵盤移動（方向鍵 ↑↓←→ 或 WASD，Shift 衝刺）：移動方向始終對齊滑鼠控制的攝影機視角 camYaw！
+    // 純實體按鍵 e.code 移動（杜絕中文輸入法或失焦導致卡鍵自己走！）：移動方向對齊滑鼠視角 camYaw
+    const c = this.codes || {};
     let inForward = 0, inRight = 0;
-    if (this.keys['w'] || this.keys['arrowup']) inForward += 1;
-    if (this.keys['s'] || this.keys['arrowdown']) inForward -= 1;
-    if (this.keys['d'] || this.keys['arrowright']) inRight += 1;
-    if (this.keys['a'] || this.keys['arrowleft']) inRight -= 1;
+    if (c['KeyW'] || c['ArrowUp']) inForward += 1;
+    if (c['KeyS'] || c['ArrowDown']) inForward -= 1;
+    if (c['KeyD'] || c['ArrowRight']) inRight += 1;
+    if (c['KeyA'] || c['ArrowLeft']) inRight -= 1;
 
     let dx = 0, dy = 0;
     if (inForward !== 0 || inRight !== 0) {
@@ -830,30 +905,40 @@ attachEngineMethods(class PhysicsEngineMixin {
       if (len > 0.001) { dx /= len; dy /= len; }
     }
 
-    const sprint = this.keys['shift'] ? 1.38 : 1.0;
+    const isSprint = !!(c['ShiftLeft'] || c['ShiftRight']);
+    const sprint = isSprint ? 1.38 : 1.0;
     const boost = this.speedBoostTimer > 0 ? 1.28 : 1.0;
     const speedMult = (this.player.form === 'true' ? 1.52 : (this.player.form === 'prop' ? 0.34 : 1.0)) * boost * sprint;
     const moveX = dx * this.player.speed * speedMult * dt;
     const moveY = dy * this.player.speed * speedMult * dt;
     const moving = Math.hypot(moveX, moveY) > 0.05;
 
-    // 分段實體 MTV 碰撞解析＋絕對防穿牆回滾（玩家無論步行、衝刺或外星真身，100% 無法穿過任何牆面與夾角！）
+    // 分段實體 MTV 碰撞解析＋防穿牆與深水阻擋（絕不在橋邊或牆角永久卡死！）
+    if (this.player.y3d === undefined) this.player.y3d = this.getTerrainY ? this.getTerrainY(this.player.x, this.player.y) : 0;
     const startX = this.player.x;
     const startY = this.player.y;
     const moveDist = Math.hypot(moveX, moveY);
     const pSteps = Math.max(1, Math.min(6, Math.ceil(moveDist / 8)));
     for (let ps = 0; ps < pSteps; ps++) {
       const sx = this.player.x, sy = this.player.y;
+      const wasInBldg = this._isInsideStaticBuilding(sx, sy);
       const nxTry = sx + moveX / pSteps;
       const nyTry = sy + moveY / pSteps;
-      const resolved = this.resolveCircleWorld(nxTry, nyTry, this.player.radius, null);
-      if (this._isInsideStaticBuilding(resolved.x, resolved.y)) {
-        // 若被擠進建築夾角，嘗試純 X 或純 Y 滑牆，仍不行則安全回滾至上一步
-        const tryX = this.resolveCircleWorld(nxTry, sy, this.player.radius, null);
-        const tryY = this.resolveCircleWorld(sx, nyTry, this.player.radius, null);
-        if (!this._isInsideStaticBuilding(tryX.x, tryX.y)) {
+      const resolved = this.resolveCircleWorld(nxTry, nyTry, this.player.radius, null, this.player.y3d);
+      const blockedByWater = this.isInDeepWater && this.isInDeepWater(resolved.x, resolved.y, this.player.y3d) && !this.isInDeepWater(sx, sy, this.player.y3d);
+      const blockedByBldg = !wasInBldg && this._isInsideStaticBuilding(resolved.x, resolved.y);
+      if (blockedByBldg || blockedByWater) {
+        if (blockedByWater && (!this._waterWarnCd || performance.now() - this._waterWarnCd > 2200)) {
+          this._waterWarnCd = performance.now();
+          this.showToast('🌊 前方為河川／海岸深水區，請走跨河大橋或沿岸通行！', 'teal');
+        }
+        const tryX = this.resolveCircleWorld(nxTry, sy, this.player.radius, null, this.player.y3d);
+        const tryY = this.resolveCircleWorld(sx, nyTry, this.player.radius, null, this.player.y3d);
+        const okX = !this._isInsideStaticBuilding(tryX.x, tryX.y) && !(this.isInDeepWater && this.isInDeepWater(tryX.x, tryX.y, this.player.y3d));
+        const okY = !this._isInsideStaticBuilding(tryY.x, tryY.y) && !(this.isInDeepWater && this.isInDeepWater(tryY.x, tryY.y, this.player.y3d));
+        if (okX) {
           this.player.x = tryX.x; this.player.y = tryX.y;
-        } else if (!this._isInsideStaticBuilding(tryY.x, tryY.y)) {
+        } else if (okY) {
           this.player.x = tryY.x; this.player.y = tryY.y;
         } else {
           this.player.x = sx; this.player.y = sy;
@@ -862,6 +947,11 @@ attachEngineMethods(class PhysicsEngineMixin {
       } else {
         this.player.x = resolved.x;
         this.player.y = resolved.y;
+      }
+      if (this.getSurfaceY) {
+        const tY = this.getSurfaceY(this.player.x, this.player.y, this.player.y3d);
+        if (tY < this.player.y3d - 0.35) this.player.y3d = Math.max(tY, this.player.y3d - 14 * (dt / pSteps));
+        else this.player.y3d = tY;
       }
     }
 
@@ -888,20 +978,27 @@ attachEngineMethods(class PhysicsEngineMixin {
       this.player.y = startY;
     }
 
-    // 同步 3D 位置、面向與步行/懸浮動畫
-    this.player.group.position.set(to3DX(this.player.x), 0, to3DZ(this.player.y));
-    if (moving) {
+    // 同步 3D 位置（嚴格依玩家立體高度 y3d，平滑降落不卡死）
+    const targetPy3 = this.getSurfaceY ? this.getSurfaceY(this.player.x, this.player.y, this.player.y3d) : 0;
+    if (targetPy3 < this.player.y3d - 0.35) this.player.y3d = Math.max(targetPy3, this.player.y3d - 14 * dt);
+    else this.player.y3d = targetPy3;
+    this.player.group.position.set(to3DX(this.player.x), this.player.y3d, to3DZ(this.player.y));
+    if (this.player.equippedWeapon && this.player.form === 'human' && !this.player.inVehicle) {
+      const aimYaw = Math.atan2(-Math.sin(this.camYaw), -Math.cos(this.camYaw));
+      this.player.facing = aimYaw;
+      if (moving) this.player.walkPhase += dt * (isSprint ? 15 : 12);
+    } else if (moving) {
       const targetRot = Math.atan2(dx, dy);
       let diff = targetRot - this.player.facing;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       this.player.facing += diff * Math.min(1, dt * 12);
-      this.player.walkPhase += dt * (this.keys['shift'] ? 15 : 12);
+      this.player.walkPhase += dt * (isSprint ? 15 : 12);
     }
     this.player.group.rotation.y = this.player.facing;
 
     // 人形角色動畫（glTF 骨骼混合 或 擬真雙關節四肢擺動）
-    ModelFactory.animateHuman(this.player.humanMesh, moving, this.player.walkPhase, dt, !!this.keys['shift'], false);
+    ModelFactory.animateHuman(this.player.humanMesh, moving, this.player.walkPhase, dt, isSprint, false);
 
     // 外星真身動畫
     if (this.player.form === 'true') {
@@ -938,8 +1035,8 @@ attachEngineMethods(class PhysicsEngineMixin {
     return false;
   }
 
-  // ---------- 精確 MTV 實體碰撞解析（牆壁、全場多邊形 OSM 建築、攤販、噴水池、樹木、燈桿、旋轉車輛 OBB） ----------
-  resolveCircleStatic(x, y, r) {
+  // ---------- 精確 MTV 實體碰撞解析（牆壁、全場多邊形 OSM 建築、高架橋 3D 實體護欄、攤販、樹木、燈桿、旋轉車輛 OBB） ----------
+  resolveCircleStatic(x, y, r, refY = null) {
     let rx = x, ry = y, hit = false, nx = 0, ny = 0;
 
     if (this.mode === 'lab') {
@@ -1070,6 +1167,37 @@ attachEngineMethods(class PhysicsEngineMixin {
         }
       }
     }
+
+    // 3D 立體高架橋水泥護欄實體碰撞：只要實體與該橋面位於同一高度層，護欄即為堅固實體牆（合理半厚 2.5，留足轉向空間不卡車！）
+    if (this.mode === 'town' && refY !== null && this.osmMapData && this.osmMapData.bridgeRails && this.osmMapData.bridgeRails.length > 0) {
+      const rails = this.osmMapData.bridgeRails;
+      const railHalfThick = 2.5;
+      const minD = r + railHalfThick;
+      const minD2 = minD * minD;
+      for (let i = 0; i < rails.length; i++) {
+        const rl = rails[i];
+        if (refY < rl.yMid - 0.8 || refY > rl.yMid + 1.35) continue;
+        if (rx < rl.minX - r || rx > rl.maxX + r || ry < rl.minY - r || ry > rl.maxY + r) continue;
+        const abx = rl.x2 - rl.x1, aby = rl.y2 - rl.y1;
+        const l2 = abx * abx + aby * aby;
+        if (l2 < 1) continue;
+        const t = Math.max(0, Math.min(1, ((rx - rl.x1) * abx + (ry - rl.y1) * aby) / l2));
+        const px = rl.x1 + abx * t, py = rl.y1 + aby * t;
+        const dx = rx - px, dy = ry - py;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < minD2) {
+          hit = true;
+          const d = Math.sqrt(d2);
+          if (d > 1e-4) { nx = dx / d; ny = dy / d; }
+          else {
+            const len = Math.sqrt(l2);
+            nx = -aby / len; ny = abx / len;
+          }
+          rx = px + nx * minD;
+          ry = py + ny * minD;
+        }
+      }
+    }
     return { x: rx, y: ry, hit, nx, ny };
   }
 
@@ -1107,11 +1235,11 @@ attachEngineMethods(class PhysicsEngineMixin {
     return { x: x + wnx * pen, y: y + wny * pen, hit: true, nx: wnx, ny: wny };
   }
 
-  resolveCircleWorld(x, y, r, skipVehicle = null) {
+  resolveCircleWorld(x, y, r, skipVehicle = null, refY = null) {
     let rx = x, ry = y, hit = false, nx = 0, ny = 0;
     for (let iter = 0; iter < 4; iter++) {
       let iterHit = false;
-      const sr = this.resolveCircleStatic(rx, ry, r);
+      const sr = this.resolveCircleStatic(rx, ry, r, refY);
       rx = sr.x; ry = sr.y;
       if (sr.hit) { hit = true; iterHit = true; nx = sr.nx; ny = sr.ny; }
       if (this.mode === 'town') {
@@ -1138,7 +1266,10 @@ attachEngineMethods(class PhysicsEngineMixin {
     const nx3 = to3DX(npc.x), nz3 = to3DZ(npc.y);
     const isKO = !!npc.ko;
     const fallen = isKO || (npc.fallTimer || 0) > 0;
-    npc.mesh.position.set(nx3, fallen ? 0.14 : 0, nz3);
+    if (npc.y3d === undefined) npc.y3d = this.getTerrainY ? this.getTerrainY(npc.x, npc.y) : 0;
+    const ny3 = this.getSurfaceY ? this.getSurfaceY(npc.x, npc.y, npc.y3d) : 0;
+    npc.y3d = ny3;
+    npc.mesh.position.set(nx3, ny3 + (fallen ? 0.14 : 0), nz3);
     if (moving && !fallen) {
       npc.facing = Math.atan2(dx, dy);
       npc.walkPhase += dt * 9.5;
@@ -1170,7 +1301,16 @@ attachEngineMethods(class PhysicsEngineMixin {
     }
     if (!useLod) {
       const farFromCam = distCam > 14;
-      ModelFactory.animateHuman(npc.mesh, moving && !fallen, npc.walkPhase, dt, !!npc.isEnforcer && npc.suspicion >= 55, farFromCam);
+      // 當玩家靠近 NPC 時，NPC 會自然稍微轉頭看向玩家（真實街頭路人眼神互動！）
+      let lookAtYaw = 0;
+      if (!fallen && distCam < 8.5) {
+        const angToPlayer = Math.atan2(this.player.x - npc.x, this.player.y - npc.y);
+        let relYaw = angToPlayer - npc.facing;
+        while (relYaw > Math.PI) relYaw -= Math.PI * 2;
+        while (relYaw < -Math.PI) relYaw += Math.PI * 2;
+        if (Math.abs(relYaw) < 1.15) lookAtYaw = relYaw;
+      }
+      ModelFactory.animateHuman(npc.mesh, moving && !fallen, npc.walkPhase, dt, !!npc.isEnforcer && npc.suspicion >= 55, farFromCam, lookAtYaw);
     }
 
     // 腳底光圈已移除，僅在有 ringMat 時更新
@@ -1291,38 +1431,88 @@ attachEngineMethods(class PhysicsEngineMixin {
           const chaseBoost = isChasingCop ? (1.38 + this.wantedStars * 0.08) : (this.isNight() && !npc.isEnforcer ? 0.78 : 1.0);
           const spd = npc.speed * chaseBoost;
           const stepLen = spd * dt;
-          const dirX = dx / dist, dirY = dy / dist;
+          let dirX = dx / dist, dirY = dy / dist;
           const npcR = npc.radius || 15;
           const prevX = npc.x, prevY = npc.y;
 
-          // 1. 嘗試朝目標前進一步並進行建築＋車輛實體碰撞解析
-          let nr = this.resolveCircleWorld(prevX + dirX * stepLen, prevY + dirY * stepLen, npcR, null);
+          // 0. GTA 行人靠右避讓與障礙繞行（主動繞開迎面走來的其他 NPC、玩家與路邊車輛，徹底杜絕人撞人互卡！）
+          if ((npc.detourTimer || 0) > 0) {
+            npc.detourTimer -= dt;
+            dirX = dirX * 0.25 + (npc.detourX || 0) * 0.75;
+            dirY = dirY * 0.25 + (npc.detourY || 0) * 0.75;
+          }
+          let steerX = 0, steerY = 0;
+          for (let oi = 0; oi < this.npcs.length; oi++) {
+            const other = this.npcs[oi];
+            if (other === npc || other.ko || (other.fallTimer || 0) > 0) continue;
+            const odx = other.x - prevX, ody = other.y - prevY;
+            const od = Math.hypot(odx, ody);
+            if (od > 1 && od < 66) {
+              const fwdDot = (odx * dirX + ody * dirY) / od;
+              if (fwdDot > -0.15) {
+                const w = (1 - od / 66) * 1.45;
+                // 靠右側平滑錯身（(-dirY, dirX) 為右側方向）＋輕微外推力，兩人迎面走過自動互讓絕不頂牛！
+                steerX += (-dirY * 0.95 - (odx / od) * 0.65) * w;
+                steerY += (dirX * 0.95 - (ody / od) * 0.65) * w;
+              }
+            }
+          }
+          if (!isChasingCop && !this.player.inVehicle && pDist > 1 && pDist < 58) {
+            const pdx = this.player.x - prevX, pdy = this.player.y - prevY;
+            const fwdDot = (pdx * dirX + pdy * dirY) / pDist;
+            if (fwdDot > 0.05) {
+              const w = (1 - pDist / 58) * 1.3;
+              steerX += (-dirY * 0.9 - (pdx / pDist) * 0.6) * w;
+              steerY += (dirX * 0.9 - (pdy / pDist) * 0.6) * w;
+            }
+          }
+          for (let vi = 0; vi < this.vehicles.length; vi++) {
+            const v = this.vehicles[vi];
+            const vdx = v.x - prevX, vdy = v.y - prevY;
+            const vd = Math.hypot(vdx, vdy);
+            if (vd > 1 && vd < 96) {
+              const fwdDot = (vdx * dirX + vdy * dirY) / vd;
+              if (fwdDot > 0.1) {
+                const w = (1 - vd / 96) * 1.75;
+                const sideSign = (npc.avoidDir || 1);
+                steerX += (-dirY * sideSign * 1.15 - (vdx / vd) * 0.5) * w;
+                steerY += (dirX * sideSign * 1.15 - (vdy / vd) * 0.5) * w;
+              }
+            }
+          }
+          dirX += steerX;
+          dirY += steerY;
+          const dLen = Math.hypot(dirX, dirY);
+          if (dLen > 0.001) { dirX /= dLen; dirY /= dLen; }
+
+          // 1. 嘗試前進一步並進行建築＋車輛＋護欄實體碰撞解析
+          let nr = this.resolveCircleWorld(prevX + dirX * stepLen, prevY + dirY * stepLen, npcR, null, npc.y3d);
           let actualDx = nr.x - prevX, actualDy = nr.y - prevY;
           let actualDist = Math.hypot(actualDx, actualDy);
 
-          // 2. 若撞到建築牆面或停放車輛 → 自動沿牆面切線滑行繞開障礙物，絕不傻撞牆壁！
+          // 2. 若撞到建築牆角、路燈或停放車輛 → 鎖定 0.85 秒平滑切線繞行（避免下一幀又回頭撞牆震盪卡死！）
           if (nr.hit && actualDist < stepLen * 0.65) {
             if (!npc.avoidDir) npc.avoidDir = (Math.random() < 0.5 ? 1 : -1);
-            // 牆面兩側切線方向：優先選擇與目標方向夾角較小（或維持目前繞行側）的切線
             let tx = -nr.ny, ty = nr.nx;
-            const dotGoal = tx * dirX + ty * dirY;
-            const side = Math.abs(dotGoal) > 0.15 ? (dotGoal >= 0 ? 1 : -1) : npc.avoidDir;
+            const dotGoal = tx * (dx / dist) + ty * (dy / dist);
+            const side = Math.abs(dotGoal) > 0.18 ? (dotGoal >= 0 ? 1 : -1) : npc.avoidDir;
             tx *= side; ty *= side;
 
-            const slide1 = this.resolveCircleWorld(prevX + tx * stepLen * 0.95, prevY + ty * stepLen * 0.95, npcR, null);
+            const slide1 = this.resolveCircleWorld(prevX + tx * stepLen * 0.96, prevY + ty * stepLen * 0.96, npcR, null, npc.y3d);
             const d1 = Math.hypot(slide1.x - prevX, slide1.y - prevY);
-            if (d1 > actualDist + stepLen * 0.18) {
+            if (d1 > actualDist + stepLen * 0.15) {
               nr = slide1;
               actualDx = slide1.x - prevX; actualDy = slide1.y - prevY; actualDist = d1;
               npc.avoidDir = side;
+              npc.detourX = tx; npc.detourY = ty; npc.detourTimer = 0.85;
             } else {
-              // 另一側切線嘗試繞行
-              const slide2 = this.resolveCircleWorld(prevX - tx * stepLen * 0.95, prevY - ty * stepLen * 0.95, npcR, null);
+              const slide2 = this.resolveCircleWorld(prevX - tx * stepLen * 0.96, prevY - ty * stepLen * 0.96, npcR, null, npc.y3d);
               const d2 = Math.hypot(slide2.x - prevX, slide2.y - prevY);
-              if (d2 > actualDist + stepLen * 0.12) {
+              if (d2 > actualDist + stepLen * 0.10) {
                 nr = slide2;
                 actualDx = slide2.x - prevX; actualDy = slide2.y - prevY; actualDist = d2;
                 npc.avoidDir = -side;
+                npc.detourX = -tx; npc.detourY = -ty; npc.detourTimer = 0.85;
               }
             }
           }
@@ -1335,15 +1525,17 @@ attachEngineMethods(class PhysicsEngineMixin {
           npc.y = nr.y;
           moveDx = actualDx;
           moveDy = actualDy;
-          // 僅在真的有實際位移時才播放步行動畫與轉向（徹底杜絕原地踏步撞牆！）
           moving = actualDist > Math.max(0.06, stepLen * 0.18);
 
-          // 3. 卡頓偵測與自動脫困重規劃（若連續 0.65 秒無法前進，自動切換到最近真實街道巡邏線）
-          if (actualDist < stepLen * 0.25) {
-            npc.stuckTimer = (npc.stuckTimer || 0) + dt;
-            if (npc.stuckTimer > 0.65) {
-              npc.stuckTimer = 0;
+          // 3. 1.2 秒實際淨位移脫困偵測（無論卡牆角、卡車縫或卡人群，1.2 秒前進不足 18px 立即重規劃平滑街道繞出！）
+          if (npc._progX === undefined) { npc._progX = npc.x; npc._progY = npc.y; npc._progTimer = 0; }
+          npc._progTimer += dt;
+          if (npc._progTimer >= 1.2) {
+            const netMoved = Math.hypot(npc.x - npc._progX, npc.y - npc._progY);
+            npc._progX = npc.x; npc._progY = npc.y; npc._progTimer = 0;
+            if (netMoved < 18) {
               npc.avoidDir = -(npc.avoidDir || 1);
+              npc.detourTimer = 0;
               if (!isChasingCop) {
                 if (this.osmMapData && typeof this._assignNearestRoadPatrol === 'function') {
                   this._assignNearestRoadPatrol(npc);
@@ -1352,8 +1544,6 @@ attachEngineMethods(class PhysicsEngineMixin {
                 }
               }
             }
-          } else {
-            npc.stuckTimer = Math.max(0, (npc.stuckTimer || 0) - dt * 2);
           }
         }
       }
@@ -1436,8 +1626,14 @@ attachEngineMethods(class PhysicsEngineMixin {
           const rb = this.resolveCircleWorld(b.x + nx * push, b.y + ny * push, b.radius || 18, null);
           if (!this._isInsideStaticBuilding(ra.x, ra.y)) { a.x = ra.x; a.y = ra.y; }
           if (!this._isInsideStaticBuilding(rb.x, rb.y)) { b.x = rb.x; b.y = rb.y; }
-          if (a.mesh) a.mesh.position.set(to3DX(a.x), (a.fallTimer || 0) > 0 ? 0.28 : 0, to3DZ(a.y));
-          if (b.mesh) b.mesh.position.set(to3DX(b.x), (b.fallTimer || 0) > 0 ? 0.28 : 0, to3DZ(b.y));
+          if (a.mesh) {
+            const aGy = this.getSurfaceY ? this.getSurfaceY(a.x, a.y) : 0;
+            a.mesh.position.set(to3DX(a.x), aGy + ((a.fallTimer || 0) > 0 ? 0.28 : 0), to3DZ(a.y));
+          }
+          if (b.mesh) {
+            const bGy = this.getSurfaceY ? this.getSurfaceY(b.x, b.y) : 0;
+            b.mesh.position.set(to3DX(b.x), bGy + ((b.fallTimer || 0) > 0 ? 0.28 : 0), to3DZ(b.y));
+          }
         }
       }
     }
@@ -1488,15 +1684,19 @@ attachEngineMethods(class PhysicsEngineMixin {
     const vy = Math.cos(ang) * 560;
     const sx = shooter.x + Math.sin(ang) * 16;
     const sy = shooter.y + Math.cos(ang) * 16;
+    const sGy = this.getSurfaceY ? this.getSurfaceY(sx, sy) : 0;
+    const tGy = this.getSurfaceY ? this.getSurfaceY(tx, ty) : 0;
+    const dist2d = Math.max(40, Math.hypot(tx - sx, ty - sy));
+    const vy3d = ((tGy - sGy) / (dist2d / 560));
 
     const mesh = new THREE.Mesh(this.sharedBulletGeo, this.sharedBulletMat);
-    mesh.position.set(to3DX(sx), 1.42, to3DZ(sy));
+    mesh.position.set(to3DX(sx), sGy + 1.42, to3DZ(sy));
     mesh.rotation.y = ang;
     this.fxGroup.add(mesh);
 
     // 槍口瞬間火光粒子
     const muzzle = new THREE.Mesh(this.sharedMuzzleGeo, this.sharedMuzzleMat);
-    muzzle.position.set(to3DX(sx), 1.45, to3DZ(sy));
+    muzzle.position.set(to3DX(sx), sGy + 1.45, to3DZ(sy));
     this.fxGroup.add(muzzle);
     this.impactParticles.push({
       mesh: muzzle, kind: 'spark',
@@ -1505,7 +1705,7 @@ attachEngineMethods(class PhysicsEngineMixin {
 
     const dmg = shooter.isAgent ? 14 : (this.wantedStars >= 4 ? 12 : 10);
     this.bullets.push({
-      x: sx, y: sy, vx, vy, life: 0.95, dmg,
+      x: sx, y: sy, y3d: sGy + 1.42, vx, vy, vy3d, life: 0.95, dmg,
       shooterName: shooter.name || '巡邏員警',
       mesh
     });
@@ -1515,43 +1715,194 @@ attachEngineMethods(class PhysicsEngineMixin {
     }
   }
 
-  // 3D 子彈飛行、建築掩體擋彈火花與命中玩家判定
+  // 街頭 3D 武器掉落物旋轉動畫與玩家走過自動撿取
+  updateWeaponPickups(dt, elapsed) {
+    if (!this.weaponPickups || this.weaponPickups.length === 0) return;
+    for (let i = this.weaponPickups.length - 1; i >= 0; i--) {
+      const wp = this.weaponPickups[i];
+      if (wp.mesh) {
+        const wGy = this.getSurfaceY ? this.getSurfaceY(wp.x, wp.y) : 0;
+        wp.mesh.rotation.y = elapsed * 2.2 + wp.phase;
+        wp.mesh.position.y = wGy + 0.68 + Math.sin(elapsed * 3.5 + wp.phase) * 0.12;
+      }
+      if (!this.player.inVehicle && Math.hypot(wp.x - this.player.x, wp.y - this.player.y) < 36) {
+        if (wp.mesh) {
+          this.worldGroup.remove(wp.mesh);
+          this.disposeObject3D(wp.mesh);
+        }
+        this.weaponPickups.splice(i, 1);
+        this.pickupWeapon(wp.weaponId, wp.ammo);
+      }
+    }
+  }
+
+  // 真實 3D 準星中心射線檢測：精準計算畫面正中央準星指向的 3D 世界點（NPC／車輛／建築牆面／地面）
+  raycastCrosshair3D() {
+    this.camera.updateMatrixWorld();
+    const origin = this.camera.position;
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+    const maxDist = 75;
+    let bestT = maxDist;
+    let hitNpc = null;
+
+    // 1. 步進檢查建築外牆與真實地形／橋面交點（確保不會隔牆或隔山丘鎖定目標）
+    const pCamDist = Math.hypot(to3DX(this.player.x) - origin.x, to3DZ(this.player.y) - origin.z);
+    const minT = Math.max(1.2, pCamDist - 0.5);
+    if (!this.osmMapData && dir.y < -0.001) {
+      const tGround = (0.04 - origin.y) / dir.y;
+      if (tGround > minT && tGround < bestT) bestT = tGround;
+    }
+    const wallStep = 0.65;
+    for (let t = minT; t < bestT; t += wallStep) {
+      const px = origin.x + dir.x * t;
+      const py = origin.y + dir.y * t;
+      const pz = origin.z + dir.z * t;
+      const gY = this.getSurfaceY ? this.getSurfaceY(px / SCALE, pz / SCALE) : 0;
+      if (py <= gY + 0.04) { bestT = t; break; }
+      if (this._isInsideStaticBuilding(px / SCALE, pz / SCALE)) {
+        bestT = t;
+        break;
+      }
+    }
+
+    // 2. 精準計算 3D 射線與每位存活 NPC 圓柱體（半徑 0.58m、相對地面高度 0~2.12m）的交點
+    const npcList = this.mode === 'lab' ? this.labNpcs : this.npcs;
+    const hitR = 0.58;
+    for (const n of npcList) {
+      if (n.ko) continue;
+      const nx = to3DX(n.x), nz = to3DZ(n.y);
+      const ocx = origin.x - nx, ocz = origin.z - nz;
+      const a = dir.x * dir.x + dir.z * dir.z;
+      if (a < 1e-6) continue;
+      const b = 2 * (ocx * dir.x + ocz * dir.z);
+      const c = ocx * ocx + ocz * ocz - hitR * hitR;
+      const disc = b * b - 4 * a * c;
+      if (disc < 0) continue;
+      const t = (-b - Math.sqrt(disc)) / (2 * a);
+      if (t > minT && t < bestT) {
+        const hitY = origin.y + dir.y * t;
+        const nGy = this.getSurfaceY ? this.getSurfaceY(n.x, n.y) : 0;
+        if (hitY >= nGy && hitY <= nGy + 2.12) {
+          bestT = t;
+          hitNpc = n;
+        }
+      }
+    }
+
+    const endX = origin.x + dir.x * bestT;
+    const endZ = origin.z + dir.z * bestT;
+    const endGy = this.getSurfaceY ? this.getSurfaceY(endX / SCALE, endZ / SCALE) : 0;
+    const point3D = new THREE.Vector3(
+      endX,
+      Math.max(endGy + 0.05, origin.y + dir.y * bestT),
+      endZ
+    );
+    return { point3D, hitNpc, dist: bestT };
+  }
+
+  // 3D 雙向子彈飛行、建築掩體擋彈火花、玩家反擊擊殺 NPC／警員（掉落槍枝）與命中判定
   updateBullets(dt) {
     if (!this.bullets || this.bullets.length === 0) return;
+    const npcList = this.mode === 'lab' ? this.labNpcs : this.npcs;
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i];
       b.life -= dt;
-      const subSteps = 2;
+      const subSteps = 3;
       const subDt = dt / subSteps;
       let remove = b.life <= 0;
 
       for (let s = 0; s < subSteps && !remove; s++) {
         b.x += b.vx * subDt;
         b.y += b.vy * subDt;
+        if (b.y3d === undefined) b.y3d = 1.42;
+        if (b.vy3d) b.y3d += b.vy3d * subDt;
+
+        // 擊中真實地形／橋面爆火花停止
+        const bGy = this.getSurfaceY ? this.getSurfaceY(b.x, b.y) : 0;
+        if (b.y3d <= bGy + 0.05) {
+          this.spawnCrashFX(b.x, b.y, 0.25);
+          remove = true;
+          break;
+        }
 
         // 命中實心建築牆面 → 掩體擋彈並爆出火花
         if (this._isInsideStaticBuilding(b.x, b.y)) {
-          this.spawnCrashFX(b.x - b.vx * 0.015, b.y - b.vy * 0.015, 0.35);
+          this.spawnCrashFX(b.x - b.vx * 0.012, b.y - b.vy * 0.012, 0.35);
           remove = true;
           break;
         }
 
-        // 命中玩家（步行或車內）
-        const hitR = this.player.inVehicle ? 28 : 19;
-        if (Math.hypot(b.x - this.player.x, b.y - this.player.y) < hitR) {
-          this.spawnCrashFX(b.x, b.y, 0.35);
-          this.damagePlayer(b.dmg, b.shooterName);
-          remove = true;
-          break;
-        }
+        if (b.fromPlayer) {
+          // 玩家 3D 子彈命中 NPC／警察／特勤（同時檢查 2D 水平半徑與相對地面身高 0~2.18m）
+          for (const npc of npcList) {
+            if (npc.ko) continue;
+            if (Math.hypot(b.x - npc.x, b.y - npc.y) < (npc.radius || 18) + 5) {
+              const nGy = this.getSurfaceY ? this.getSurfaceY(npc.x, npc.y) : 0;
+              if (b.y3d < nGy || b.y3d > nGy + 2.18) continue;
+              if (npc.hp === undefined) npc.hp = 100;
+              npc.hp = Math.max(0, npc.hp - b.dmg);
+              npc.suspicion = 100;
+              npc.headacheTimer = 3.0;
+              this.spawnCrashFX(b.x, b.y, 0.30);
+              audio.playHit();
+              if (npc.hp <= 0) {
+                npc.ko = true;
+                npc.koTimer = 45;
+                npc.fallTimer = 0;
+                npc.knockVx = b.vx * 0.06;
+                npc.knockVy = b.vy * 0.06;
+                this.spawnFloatText(npc.x, npc.y, `💀 擊斃 ${npc.name}！`, '#ef4444', 3.1);
+                if (npc.isEnforcer) {
+                  this.spawnWeaponPickup(npc.isAgent ? 'smg' : 'pistol', npc.x + 14, npc.y + 10);
+                  this.addWantedStars(2, `🚨 擊斃執勤員警 ${npc.name}！（掉落武器可撿取，警網升級通緝！）`);
+                } else {
+                  this.addWantedStars(1, `🚨 當街開槍擊斃 ${npc.name}！警方發布通緝！`);
+                }
+              } else {
+                this.spawnFloatText(npc.x, npc.y, `🩸 -${b.dmg} HP`, '#f97316', 2.9);
+                if (npc.isEnforcer && this.wantedStars < 2) {
+                  this.addWantedStars(2, `🚨 襲警交火！${npc.name} 呼叫支援並拔槍還擊！`);
+                } else if (this.wantedStars < 1) {
+                  this.addWantedStars(1, `🚨 當街開槍傷人！警方展開追緝！`);
+                }
+              }
+              remove = true;
+              break;
+            }
+          }
+          if (remove) break;
 
-        // 命中其他路邊車輛（可把路邊車當掩體擋子彈！）
-        for (const v of this.vehicles) {
-          if (v === this.player.inVehicle) continue;
-          if (this.resolveCircleVehicleOBB(b.x, b.y, 5, v).hit) {
-            this.spawnCrashFX(b.x, b.y, 0.32);
+          // 玩家子彈命中車輛（爆火花＋扣車血）
+          if (this.mode === 'town' && b.y3d <= bGy + 1.85) {
+            for (const v of this.vehicles) {
+              if (this.resolveCircleVehicleOBB(b.x, b.y, 5, v).hit) {
+                this.spawnCrashFX(b.x, b.y, 0.36);
+                v.health = Math.max(10, (v.health || 100) - Math.round(b.dmg * 0.45));
+                remove = true;
+                break;
+              }
+            }
+          }
+        } else {
+          // 警方子彈命中玩家（步行或車內）
+          const hitR = this.player.inVehicle ? 28 : 19;
+          if (Math.hypot(b.x - this.player.x, b.y - this.player.y) < hitR) {
+            this.spawnCrashFX(b.x, b.y, 0.35);
+            this.damagePlayer(b.dmg, b.shooterName);
             remove = true;
             break;
+          }
+
+          // 警方子彈命中路邊車輛（可把路邊車當掩體擋子彈！）
+          if (this.mode === 'town') {
+            for (const v of this.vehicles) {
+              if (v === this.player.inVehicle) continue;
+              if (this.resolveCircleVehicleOBB(b.x, b.y, 5, v).hit) {
+                this.spawnCrashFX(b.x, b.y, 0.32);
+                remove = true;
+                break;
+              }
+            }
           }
         }
       }
@@ -1560,7 +1911,7 @@ attachEngineMethods(class PhysicsEngineMixin {
         if (b.mesh) this.fxGroup.remove(b.mesh);
         this.bullets.splice(i, 1);
       } else if (b.mesh) {
-        b.mesh.position.set(to3DX(b.x), 1.42, to3DZ(b.y));
+        b.mesh.position.set(to3DX(b.x), b.y3d, to3DZ(b.y));
       }
     }
   }
@@ -1765,16 +2116,23 @@ attachEngineMethods(class PhysicsEngineMixin {
     }
 
     const inCar = !!this.player.inVehicle;
-    const tx = to3DX(this.player.x);
-    const tz = to3DZ(this.player.y);
-    const targetY = this.cameraMode === 'gta' ? (inCar ? 1.55 : 1.78) : 1.2;
+    const isArmed = !inCar && !!this.player.equippedWeapon && this.player.form === 'human' && this.cameraMode === 'gta';
+    // 持槍越肩 FPS/TPS 瞄準偏移：將鏡頭略往右肩偏 0.62m，玩家身體不擋住中心準星，並支援完整 360° 自由水平＋上下俯仰瞄準！
+    const shSideX = Math.cos(this.camYaw);
+    const shSideZ = -Math.sin(this.camYaw);
+    const pSurfY = (this.player.y3d !== undefined)
+      ? this.player.y3d
+      : (this.getSurfaceY ? this.getSurfaceY(this.player.x, this.player.y, 0) : 0);
+    const tx = to3DX(this.player.x) + (isArmed ? shSideX * 0.62 : 0);
+    const tz = to3DZ(this.player.y) + (isArmed ? shSideZ * 0.62 : 0);
+    const targetY = pSurfY + (this.cameraMode === 'gta' ? (inCar ? 1.55 : (isArmed ? 1.72 : 1.78)) : 1.2);
     // 指數衰減平滑跟隨（跨任意幀率皆 100% 絲滑一致，消除高／低幀波動造成的畫面抖動）
-    const lerpF = 1 - Math.exp(-(inCar ? 14 : 11) * dt);
+    const lerpF = 1 - Math.exp(-(inCar ? 14 : (isArmed ? 22 : 11)) * dt);
     this.camLookAt.x += (tx - this.camLookAt.x) * lerpF;
     this.camLookAt.y += (targetY - this.camLookAt.y) * lerpF;
     this.camLookAt.z += (tz - this.camLookAt.z) * lerpF;
 
-    // GTA 低角度跟車模式：開車時自動滑順對準車尾後方（滑鼠拖曳時暫停自動對齊）
+    // GTA 低角度跟車模式：開車時自動滑順對準車尾後方；持槍時完全保留玩家自由俯仰角不強拉回地面！
     let effPitch = this.camPitch;
     let effDist = this.camDist;
     if (this.cameraMode === 'gta') {
@@ -1789,12 +2147,14 @@ attachEngineMethods(class PhysicsEngineMixin {
         }
         const targetPitch = 0.24;
         this.camPitch += (targetPitch - this.camPitch) * (1 - Math.exp(-5.0 * dt));
-      } else if (!inCar && this.userOrbitTimer <= 0 && !this.isDragging) {
+      } else if (!inCar && !isArmed && this.userOrbitTimer <= 0 && !this.isDragging) {
         this.camPitch += (0.36 - this.camPitch) * (1 - Math.exp(-4.0 * dt));
       }
       effPitch = this.camPitch;
       const speedExtra = inCar ? Math.min(3.4, Math.abs(this.player.inVehicle.speed) / 140) : 0;
-      effDist = (inCar ? Math.max(7.5, Math.min(22, this.camDist)) : Math.max(6.5, Math.min(24, this.camDist))) + speedExtra;
+      effDist = (inCar
+        ? Math.max(7.5, Math.min(22, this.camDist))
+        : (isArmed ? Math.max(3.8, Math.min(9.5, this.camDist * 0.45)) : Math.max(6.5, Math.min(24, this.camDist)))) + speedExtra;
     } else {
       const driveExtra = inCar ? (4.5 + Math.min(4.0, Math.abs(this.player.inVehicle.speed) / 140)) : 0;
       effDist = this.camDist + driveExtra;
@@ -1822,7 +2182,7 @@ attachEngineMethods(class PhysicsEngineMixin {
           let hitB = false;
           if (this.osmMapData) {
             for (const b of this.osmMapData.buildings) {
-              if (py3 < b.height + 0.5 && lx > b.minX - 6 && lx < b.maxX + 6 && ly > b.minY - 6 && ly < b.maxY + 6) {
+              if (py3 < (b.baseY || 0) + b.height + 0.5 && lx > b.minX - 6 && lx < b.maxX + 6 && ly > b.minY - 6 && ly < b.maxY + 6) {
                 if (this._pointInPolygon(lx, ly, b.pts)) {
                   hitB = true;
                   break;
@@ -1852,8 +2212,9 @@ attachEngineMethods(class PhysicsEngineMixin {
     this._smoothCamDist += (safeDist - this._smoothCamDist) * (1 - Math.exp(-armSpeed * dt));
 
     let camX = this.camLookAt.x + dirX * this._smoothCamDist;
-    let camY = Math.max(1.3, this.camLookAt.y + dirY * this._smoothCamDist);
     let camZ = this.camLookAt.z + dirZ * this._smoothCamDist;
+    const camGroundY = this.getSurfaceY ? this.getSurfaceY(camX / SCALE, camZ / SCALE, pSurfY) : 0;
+    let camY = Math.max(camGroundY + 0.65, this.camLookAt.y + dirY * this._smoothCamDist);
 
     // 撞擊震動感（隨時間迅速衰減）
     if (this.camShake > 0.005) {
@@ -1865,7 +2226,27 @@ attachEngineMethods(class PhysicsEngineMixin {
     }
 
     this.camera.position.set(camX, camY, camZ);
-    this.camera.lookAt(this.camLookAt);
+    // 持槍時讓攝影機正對視角射線方向（確保抬頭仰射 -0.45 ~ 低頭 +1.15 皆 100% 對應準星中心！）
+    if (isArmed) {
+      this.camera.lookAt(
+        camX - dirX * 40,
+        camY - dirY * 40,
+        camZ - dirZ * 40
+      );
+    } else {
+      this.camera.lookAt(this.camLookAt);
+    }
+
+    // 準星即時瞄準變色回饋（純視覺提示，絕不干擾彈道）
+    if (isArmed && typeof this.raycastCrosshair3D === 'function') {
+      const aimDot = document.getElementById('crosshairDot');
+      if (aimDot) {
+        const hitInfo = this.raycastCrosshair3D();
+        aimDot.className = hitInfo.hitNpc
+          ? 'w-1.5 h-1.5 rounded-full bg-rose-500 scale-125 transition-transform'
+          : 'w-1 h-1 rounded-full bg-amber-300 transition-transform';
+      }
+    }
 
     // 讓天空球始終跟隨攝影機中心
     if (this.skyMesh) this.skyMesh.position.copy(this.camera.position);
@@ -1886,7 +2267,8 @@ attachEngineMethods(class PhysicsEngineMixin {
     const texelStep = 56 / 1024;
     const snapX = Math.round(this.camLookAt.x / texelStep) * texelStep;
     const snapZ = Math.round(this.camLookAt.z / texelStep) * texelStep;
-    this.dirLight.target.position.set(snapX, 0, snapZ);
-    this.dirLight.position.set(snapX, 0, snapZ).addScaledVector(this._lightDir, 60);
+    const snapY = Math.round(pSurfY);
+    this.dirLight.target.position.set(snapX, snapY, snapZ);
+    this.dirLight.position.set(snapX, snapY, snapZ).addScaledVector(this._lightDir, 60);
   }
 });

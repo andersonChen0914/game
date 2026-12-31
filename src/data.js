@@ -15,13 +15,21 @@ const FACTIONS = {
   citizen:   { name: '台灣市民',   color: '#94a3b8', hex: 0x64748b, badgeBg: 'bg-slate-800 text-slate-200 border-slate-500/40' }
 };
 
-// OpenStreetMap 真實台灣地區經緯度預設（串接免 Key 的 Overpass API）
+// 全台灣 OpenStreetMap 真實地區預設（支援北中南東跨縣市無縫串流、真實 DEM 山脈海拔、河川橋樑與海岸線）
 const OSM_PRESETS = {
-  osm_ximen:   { name: '台北西門町・紅樓（OSM 實景）', lat: 25.0423, lon: 121.5068 },
-  osm_101:     { name: '台北信義區・101（OSM 實景）',  lat: 25.0339, lon: 121.5645 },
-  osm_raohe:   { name: '台北饒河夜市（OSM 實景）',     lat: 25.0507, lon: 121.5775 },
-  osm_fengjia: { name: '台中逢甲夜市（OSM 實景）',     lat: 24.1788, lon: 120.6467 },
-  osm_liuhe:   { name: '高雄六合夜市（OSM 實景）',     lat: 22.6314, lon: 120.3019 }
+  osm_ximen:      { name: '台北西門町・紅樓（全台灣實景）',     lat: 25.0423, lon: 121.5068 },
+  osm_101:        { name: '台北信義區・101（全台灣實景）',      lat: 25.0339, lon: 121.5645 },
+  osm_taipei_br:  { name: '台北橋・淡水河跨河大橋（河橋實景）', lat: 25.0630, lon: 121.5060 },
+  osm_yangming:   { name: '陽明山・仰德大道（真實山路坡度）',   lat: 25.1375, lon: 121.5472 },
+  osm_keelung:    { name: '基隆港・海洋廣場（真實海岸線）',     lat: 25.1318, lon: 121.7417 },
+  osm_hsinchu:    { name: '新竹科學園區・光復路（全台灣實景）', lat: 24.7819, lon: 121.0055 },
+  osm_fengjia:    { name: '台中逢甲夜市（全台灣實景）',         lat: 24.1788, lon: 120.6467 },
+  osm_sunmoon:    { name: '南投日月潭・水社碼頭（湖泊山勢）',   lat: 23.8665, lon: 120.9102 },
+  osm_cingjing:   { name: '南投清境農場・台14甲（高山公路）',   lat: 24.0582, lon: 121.1628 },
+  osm_tainan:     { name: '台南赤崁樓・中西區（全台灣實景）',   lat: 22.9975, lon: 120.2025 },
+  osm_kaohsiung:  { name: '高雄愛河・駁二藝術特區（河港實景）', lat: 22.6203, lon: 120.2816 },
+  osm_kenting:    { name: '屏東墾丁大街・南灣海岸（海岸實景）', lat: 21.9455, lon: 120.7985 },
+  osm_hualien:    { name: '花蓮東大門・太平洋海岸（東部實景）', lat: 23.9739, lon: 121.6130 }
 };
 
 // 1:1 台北西門町真實道路網（北→南：武昌街二段、峨眉街、成都路、內江街；西→東：昆明街、西寧南路、漢中街徒步區、中華路一段林蔭大道）
@@ -299,4 +307,11 @@ const LAB_CONFIG = {
   cellRect: { x: 120, y: 200, w: 230, h: 260 },
   exitRect: { x: 940, y: 260, w: 100, h: 150 },
   consolePos: { x: 235, y: 245 }
+};
+
+// 玩家可於街頭撿取與擊倒員警掉落的 3 種 GTA 武器庫（手槍零飄移精準命中準星，衝鋒槍極緊密彈道）
+const WEAPON_CATALOG = {
+  pistol:  { id: 'pistol',  key: '1', name: '警用手槍',   icon: '🔫', dmg: 35, fireRate: 0.30, pellets: 1, spread: 0.0,   speed: 780, life: 1.0,  pickupAmmo: 18, colorHex: 0x38bdf8 },
+  smg:     { id: 'smg',     key: '2', name: 'MP5 衝鋒槍', icon: '🔫', dmg: 22, fireRate: 0.12, pellets: 1, spread: 0.012, speed: 780, life: 0.95, pickupAmmo: 40, colorHex: 0xfbbf24 },
+  shotgun: { id: 'shotgun', key: '3', name: '鎮暴霰彈槍', icon: '💥', dmg: 22, fireRate: 0.72, pellets: 5, spread: 0.065, speed: 680, life: 0.58, pickupAmmo: 12, colorHex: 0xf97316 }
 };

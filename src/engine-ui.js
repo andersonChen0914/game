@@ -94,7 +94,8 @@ attachEngineMethods(class UiEngineMixin {
   }
 
   spawnFloatText(x, y, text, color = '#5eead4', y3d = 2.9) {
-    this.floatTexts.push({ x3d: to3DX(x), y3d, z3d: to3DZ(y), text, color, life: 1.9 });
+    const gy = this.getSurfaceY ? this.getSurfaceY(x, y) : 0;
+    this.floatTexts.push({ x3d: to3DX(x), y3d: gy + y3d, z3d: to3DZ(y), text, color, life: 1.9 });
   }
 
   isNight() {
@@ -180,6 +181,22 @@ attachEngineMethods(class UiEngineMixin {
       if (el._hidden) { el.style.display = ''; el._hidden = false; }
     };
 
+    // HUD 安全避讓區檢測（確保 3D 浮動名牌與邊緣導航標記絕不壓住左上身分/任務卡、左下小地圖或右下武器欄！）
+    const isInsideHudBox = (px, py) => {
+      if (px < 295 && py < 255) return true; // 左上 FPS + 身分卡 + 任務卡
+      if (px < 205 && py > this.viewH - 255) return true; // 左下小地圖 + 操作提示
+      if (px > this.viewW - 235 && py > this.viewH - 160) return true; // 右下武器裝備卡
+      return false;
+    };
+    const clampEdgePinSafe = (sx, sy, padX = 148) => {
+      let cx = Math.max(padX, Math.min(this.viewW - padX, sx));
+      let cy = Math.max(82, Math.min(this.viewH - 125, sy));
+      if (cx < 310 && cy < 265) cy = 272;
+      if (cx < 225 && cy > this.viewH - 265) cx = 232;
+      if (cx > this.viewW - 245 && cy > this.viewH - 170) cy = this.viewH - 175;
+      return { cx: Math.round(cx), cy: Math.round(cy) };
+    };
+
     // 1. 建築或重要設施名稱標籤
     if (this.mode === 'town') {
       if (this.osmMapData) {
@@ -187,7 +204,7 @@ attachEngineMethods(class UiEngineMixin {
         for (const b of this.osmMapData.buildings) {
           if (!b.name || shown >= 12) continue;
           if (Math.hypot(b.cx - this.player.x, b.cy - this.player.y) > 650) continue;
-          const pos = this.projectToScreen(to3DX(b.cx), b.height + 1.2, to3DZ(b.cy));
+          const pos = this.projectToScreen(to3DX(b.cx), (b.baseY || 0) + b.height + 1.2, to3DZ(b.cy));
           if (!pos || pos.x < -80 || pos.x > this.viewW + 80 || pos.y < -40 || pos.y > this.viewH + 40) continue;
           upsertTag(
             `osm_b_${b.id}`,
@@ -222,9 +239,28 @@ attachEngineMethods(class UiEngineMixin {
           );
         }
       }
+      // 街頭可撿取武器浮動提示標籤
+      if (this.weaponPickups && this.weaponPickups.length > 0) {
+        for (const wp of this.weaponPickups) {
+          const wd = Math.hypot(wp.x - this.player.x, wp.y - this.player.y);
+          if (wd > 460) continue;
+          const wpGy = this.getSurfaceY ? this.getSurfaceY(wp.x, wp.y) : 0;
+          const wPos = this.projectToScreen(to3DX(wp.x), wpGy + 1.55, to3DZ(wp.y));
+          const def = WEAPON_CATALOG[wp.weaponId];
+          if (wPos && def && wPos.x > -80 && wPos.x < this.viewW + 80 && wPos.y > -40 && wPos.y < this.viewH + 40) {
+            upsertTag(
+              wp.id,
+              'world-tag px-2 py-0.5 rounded-md bg-amber-950/90 border border-amber-400/90 text-amber-200 text-[10px] font-black shadow',
+              `${def.icon} 撿取 ${def.name} (+${wp.ammo}發)`,
+              wPos.x, wPos.y
+            );
+          }
+        }
+      }
       if (!this.player.inVehicle && this.nearestVehicle) {
         const v = this.nearestVehicle;
-        const vPos = this.projectToScreen(to3DX(v.x), 2.15, to3DZ(v.y));
+        const vGy = (v.y3d !== undefined) ? v.y3d : (this.getSurfaceY ? this.getSurfaceY(v.x, v.y, 0) : 0);
+        const vPos = this.projectToScreen(to3DX(v.x), vGy + 2.15, to3DZ(v.y));
         if (vPos) {
           upsertTag(
             'near_veh',
@@ -240,7 +276,8 @@ attachEngineMethods(class UiEngineMixin {
           const qDist = Math.round(Math.hypot(qSt.targetX - this.player.x, qSt.targetY - this.player.y) * SCALE);
           // 無論任務目標在鏡頭前方、側邊或背後，皆固定顯示 3D 浮標或螢幕邊緣方向箭頭（絕不遺失導航目標！）
           const v = this._projVec;
-          v.set(to3DX(qSt.targetX), 4.2, to3DZ(qSt.targetY));
+          const qGy = this.getSurfaceY ? this.getSurfaceY(qSt.targetX, qSt.targetY) : 0;
+          v.set(to3DX(qSt.targetX), qGy + 4.2, to3DZ(qSt.targetY));
           v.project(this.camera);
           const behind = v.z > 1;
           let sx = (v.x * 0.5 + 0.5) * this.viewW;
@@ -249,10 +286,10 @@ attachEngineMethods(class UiEngineMixin {
             sx = this.viewW - sx;
             sy = this.viewH - 72;
           }
-          const padX = 78, padTop = 70, padBot = 72;
+          const padX = 128, padTop = 82, padBot = 125;
           const offscreen = behind || sx < padX || sx > this.viewW - padX || sy < padTop || sy > this.viewH - padBot;
-          const cx = Math.round(Math.max(padX, Math.min(this.viewW - padX, sx)));
-          const cy = Math.round(Math.max(padTop, Math.min(this.viewH - padBot, sy)));
+          const safePin = clampEdgePinSafe(sx, sy, padX);
+          const cx = safePin.cx, cy = safePin.cy;
           let arrow = '📍';
           if (offscreen) {
             const ang = Math.atan2(sy - this.viewH * 0.5, sx - this.viewW * 0.5);
@@ -268,6 +305,50 @@ attachEngineMethods(class UiEngineMixin {
             cx, cy
           );
         }
+      }
+      // 全台灣連續開車 GPS 導航指標（避開所有 HUD 面板，絕不壓住小地圖或武器欄！）
+      const twNav = typeof this.getTaiwanNavStatus === 'function' ? this.getTaiwanNavStatus() : null;
+      if (twNav) {
+        let aimX = twNav.targetX, aimY = twNav.targetY;
+        if (twNav.routePts && twNav.routePts.length > 1) {
+          let bestIdx = 0, bestD = Infinity;
+          for (let ri = 0; ri < twNav.routePts.length; ri++) {
+            const d = Math.hypot(twNav.routePts[ri].x - this.player.x, twNav.routePts[ri].y - this.player.y);
+            if (d < bestD) { bestD = d; bestIdx = ri; }
+          }
+          for (let ri = bestIdx; ri < twNav.routePts.length; ri++) {
+            const d = Math.hypot(twNav.routePts[ri].x - this.player.x, twNav.routePts[ri].y - this.player.y);
+            if (d > 260 || ri === twNav.routePts.length - 1) {
+              aimX = twNav.routePts[ri].x; aimY = twNav.routePts[ri].y; break;
+            }
+          }
+        }
+        const v = this._projVec;
+        const navGy = this.getSurfaceY ? this.getSurfaceY(aimX, aimY) : 0;
+        v.set(to3DX(aimX), navGy + 4.8, to3DZ(aimY));
+        v.project(this.camera);
+        const behind = v.z > 1;
+        let sx = (v.x * 0.5 + 0.5) * this.viewW;
+        let sy = (-v.y * 0.5 + 0.5) * this.viewH;
+        if (behind) { sx = this.viewW - sx; sy = this.viewH - 135; }
+        const padX = 152, padTop = 82, padBot = 130;
+        const offscreen = behind || sx < padX || sx > this.viewW - padX || sy < padTop || sy > this.viewH - padBot;
+        const safeNav = clampEdgePinSafe(sx, sy, padX);
+        const cx = safeNav.cx, cy = safeNav.cy;
+        let arrow = '🧭';
+        if (offscreen) {
+          const ang = Math.atan2(sy - this.viewH * 0.5, sx - this.viewW * 0.5);
+          if (ang > -Math.PI * 0.25 && ang <= Math.PI * 0.25) arrow = '➡️';
+          else if (ang > Math.PI * 0.25 && ang <= Math.PI * 0.75) arrow = '⬇️';
+          else if (ang < -Math.PI * 0.25 && ang >= -Math.PI * 0.75) arrow = '⬆️';
+          else arrow = '⬅️';
+        }
+        upsertTag(
+          'tw_gps_pin',
+          'world-tag px-2.5 py-0.5 rounded-full bg-cyan-500/95 text-slate-950 border border-cyan-100 text-[11px] font-black shadow-lg',
+          `${arrow} ${twNav.label} · ${twNav.distText}`,
+          cx, cy
+        );
       }
     } else {
       const conPos = this.projectToScreen(to3DX(LAB_CONFIG.consolePos.x), 2.3, to3DZ(LAB_CONFIG.consolePos.y));
@@ -291,20 +372,39 @@ attachEngineMethods(class UiEngineMixin {
       }
     }
 
-    // 2. NPC 名牌與讀心內心 OS 氣泡
-    for (const npc of npcList) {
-      const dist = Math.hypot(npc.x - this.player.x, npc.y - this.player.y);
-      if (dist > 560) continue;
+    // 2. NPC 名牌與讀心內心 OS 氣泡（依距離排序＋2D 防疊字自動錯開＋避開 HUD 面板！）
+    const sortedNpcs = npcList
+      .map(npc => ({ npc, dist: Math.hypot(npc.x - this.player.x, npc.y - this.player.y) }))
+      .filter(it => it.dist <= 520)
+      .sort((a, b) => a.dist - b.dist);
+    const placedLabels = [];
+    const resolveLabelSlot = (px, py, wEst = 142, hEst = 24) => {
+      let yTry = py;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const hit = placedLabels.some(r => Math.abs(px - r.x) < (wEst + r.w) * 0.48 && Math.abs(yTry - r.y) < hEst);
+        if (!hit) {
+          placedLabels.push({ x: px, y: yTry, w: wEst, h: hEst });
+          return yTry;
+        }
+        yTry -= 25;
+      }
+      return null;
+    };
 
-      const headPos = this.projectToScreen(to3DX(npc.x), (npc.ko || (npc.fallTimer || 0) > 0) ? 1.15 : 2.85, to3DZ(npc.y));
-      if (!headPos || headPos.x < -100 || headPos.x > this.viewW + 100 || headPos.y < -60 || headPos.y > this.viewH + 60) continue;
+    for (const { npc, dist } of sortedNpcs) {
+      const nGy = (npc.y3d !== undefined) ? npc.y3d : (this.getSurfaceY ? this.getSurfaceY(npc.x, npc.y, 0) : 0);
+      const headPos = this.projectToScreen(to3DX(npc.x), nGy + ((npc.ko || (npc.fallTimer || 0) > 0) ? 1.15 : 2.85), to3DZ(npc.y));
+      if (!headPos || headPos.x < 60 || headPos.x > this.viewW - 60 || headPos.y < 52 || headPos.y > this.viewH - 65) continue;
+      if (isInsideHudBox(headPos.x, headPos.y)) continue;
+      const slotY = resolveLabelSlot(headPos.x, headPos.y, 146, 24);
+      if (slotY === null) continue;
 
       if (npc.ko) {
         upsertTag(
           `npc_${npc.id}`,
           'world-tag px-2 py-0.5 rounded-md bg-rose-950/90 border border-rose-500/70 text-[11px] font-bold text-rose-200',
           `💀 ${npc.name}（已死亡）`,
-          headPos.x, headPos.y
+          headPos.x, slotY
         );
         continue;
       }
@@ -328,7 +428,7 @@ attachEngineMethods(class UiEngineMixin {
         `npc_${npc.id}`,
         `world-tag px-2 py-0.5 rounded-md ${isNear ? 'bg-slate-900/95 border-amber-400' : 'bg-slate-950/80 border-slate-700/80'} border text-[11px] font-bold text-slate-100`,
         `${questBadge}<span style="color:${fac.color}">●</span> ${npc.avatar} ${npc.name}${hpTag}${statusTag}`,
-        headPos.x, headPos.y
+        headPos.x, slotY
       );
 
       const showMind = this.mindVision && dist < 275;
@@ -349,12 +449,15 @@ attachEngineMethods(class UiEngineMixin {
       }
 
       if (bubbleText) {
-        upsertTag(
-          `bub_${npc.id}`,
-          `world-bubble px-2.5 py-1 rounded-xl border text-[11px] font-bold ${bubbleCls}`,
-          bubbleText,
-          headPos.x, headPos.y - 26
-        );
+        const bubY = resolveLabelSlot(headPos.x, slotY - 26, 185, 26);
+        if (bubY !== null && !isInsideHudBox(headPos.x, bubY)) {
+          upsertTag(
+            `bub_${npc.id}`,
+            `world-bubble px-2.5 py-1 rounded-xl border text-[11px] font-bold ${bubbleCls}`,
+            bubbleText,
+            headPos.x, bubY
+          );
+        }
       }
     }
 
@@ -421,13 +524,39 @@ attachEngineMethods(class UiEngineMixin {
       const toMx = (wx) => cw * 0.5 + (wx - this.player.x) * mapScale;
       const toMy = (wy) => ch * 0.5 + (wy - this.player.y) * mapScale;
 
+      const halfSpan = spanPx * 0.72;
+      // 1. 繪製 OSM 真實河川與湖泊水域（水藍色）
+      if (this.osmMapData.waters && this.osmMapData.waters.length > 0) {
+        ctx.fillStyle = '#0e7490';
+        ctx.strokeStyle = '#0284c7';
+        ctx.lineCap = 'round';
+        for (const w of this.osmMapData.waters) {
+          if (w.maxX < this.player.x - halfSpan || w.minX > this.player.x + halfSpan ||
+              w.maxY < this.player.y - halfSpan || w.minY > this.player.y + halfSpan) continue;
+          ctx.beginPath();
+          w.pts.forEach((p, idx) => {
+            const mx = toMx(p.x), my = toMy(p.y);
+            if (idx === 0) ctx.moveTo(mx, my);
+            else ctx.lineTo(mx, my);
+          });
+          if (w.kind === 'poly') {
+            ctx.closePath();
+            ctx.fill();
+          } else {
+            ctx.lineWidth = Math.max(2.5, (w.halfW || 60) * 2 * mapScale);
+            ctx.stroke();
+          }
+        }
+      }
+
+      // 2. 繪製道路與跨河高架橋
       ctx.strokeStyle = '#334155';
       ctx.lineCap = 'round';
-      const halfSpan = spanPx * 0.72;
       for (const road of this.osmMapData.roads) {
         const p0 = road.pts[0];
         if (p0 && (Math.abs(p0.x - this.player.x) > halfSpan && Math.abs(road.pts[road.pts.length - 1].x - this.player.x) > halfSpan)) continue;
         if (p0 && (Math.abs(p0.y - this.player.y) > halfSpan && Math.abs(road.pts[road.pts.length - 1].y - this.player.y) > halfSpan)) continue;
+        ctx.strokeStyle = road.isBridge ? '#94a3b8' : '#334155';
         ctx.lineWidth = Math.max(1.5, road.width * mapScale * 0.9);
         ctx.beginPath();
         road.pts.forEach((p, idx) => {
@@ -459,6 +588,19 @@ attachEngineMethods(class UiEngineMixin {
         ctx.fillRect(vx - 2, vy - 2, 4, 4);
       }
 
+      // 小地圖上的街頭武器掉落點（亮橘菱形）
+      if (this.weaponPickups) {
+        ctx.fillStyle = '#fb923c';
+        for (const wp of this.weaponPickups) {
+          const wx = toMx(wp.x), wy = toMy(wp.y);
+          if (wx < -4 || wx > cw + 4 || wy < -4 || wy > ch + 4) continue;
+          ctx.beginPath();
+          ctx.moveTo(wx, wy - 3); ctx.lineTo(wx + 3, wy); ctx.lineTo(wx, wy + 3); ctx.lineTo(wx - 3, wy);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
       const copFlash = Math.sin(elapsed * 12) > 0;
       for (const n of this.npcs) {
         if (n.ko) continue; // 已死亡 NPC 不再顯示於小地圖雷達光點
@@ -468,6 +610,54 @@ attachEngineMethods(class UiEngineMixin {
           ? (this.wantedStars > 0 ? (copFlash ? '#ef4444' : '#3b82f6') : '#3b82f6')
           : '#fbbf24';
         ctx.beginPath(); ctx.arc(nx, ny, 2.4, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // 3. 繪製全台灣 GPS 連續開車路線（GTA 風格青色高亮公路導航線！）
+      const twNav = typeof this.getTaiwanNavStatus === 'function' ? this.getTaiwanNavStatus() : null;
+      if (twNav) {
+        ctx.save();
+        if (twNav.routePts && twNav.routePts.length >= 2) {
+          ctx.strokeStyle = '#22d3ee';
+          ctx.lineWidth = 3.0;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          let started = false;
+          for (const rp of twNav.routePts) {
+            const rx = toMx(rp.x), ry = toMy(rp.y);
+            if (!started) { ctx.moveTo(rx, ry); started = true; }
+            else ctx.lineTo(rx, ry);
+          }
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = '#22d3ee';
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(cw * 0.5, ch * 0.5);
+          ctx.lineTo(toMx(twNav.targetX), toMy(twNav.targetY));
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        // 在小地圖邊緣標示目的地方向點
+        const ddx = twNav.targetX - this.player.x;
+        const ddy = twNav.targetY - this.player.y;
+        const dLen = Math.hypot(ddx, ddy);
+        if (dLen > 1) {
+          const edgeR = Math.min(cw, ch) * 0.44;
+          const distPx = dLen * mapScale;
+          const rDraw = Math.min(edgeR, distPx);
+          const bx = cw * 0.5 + (ddx / dLen) * rDraw;
+          const by = ch * 0.5 + (ddy / dLen) * rDraw;
+          ctx.fillStyle = '#06b6d4';
+          ctx.strokeStyle = '#ecfeff';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(bx, by, 4.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
       }
 
       ctx.save();
@@ -571,14 +761,19 @@ attachEngineMethods(class UiEngineMixin {
   getCurrentDistrictName() {
     if (this.mode === 'lab') return '國安地下收容室';
     if (this.osmMapData) {
-      let best = this.osmMapData.label;
-      let bestD = 260;
+      let best = '';
+      let bestD = 220;
       for (const b of this.osmMapData.buildings) {
         if (!b.name) continue;
         const d = Math.hypot(b.cx - this.player.x, b.cy - this.player.y);
         if (d < bestD) { bestD = d; best = b.name; }
       }
-      return best;
+      const elevM = this.getElevationMeters ? Math.round(this.getElevationMeters(this.player.x, this.player.y)) : 10;
+      const pRefY = this.player.y3d !== undefined ? this.player.y3d : null;
+      const onBridge = this.getBridgeY && this.getBridgeY(this.player.x, this.player.y, pRefY) !== null;
+      const ll = this._localToLatLon ? this._localToLatLon(this.player.x, this.player.y) : null;
+      const locPrefix = best ? `${best} · ` : (ll ? `${ll.lat.toFixed(3)}, ${ll.lon.toFixed(3)} · ` : '');
+      return `${locPrefix}海拔 ${elevM}m${onBridge ? ' · 跨橋' : ''}`;
     }
     let best = '台北西門町・成都路';
     let bestD = 360;
@@ -660,6 +855,35 @@ attachEngineMethods(class UiEngineMixin {
     const routeEl = document.getElementById('routeText');
     if (routeEl) routeEl.textContent = this.getCurrentDistrictName();
     this.updateObjectiveUI();
+    this.updateWeaponHUD();
+  }
+
+  updateWeaponHUD() {
+    const wId = this.player.equippedWeapon;
+    const def = wId ? WEAPON_CATALOG[wId] : null;
+    const ammo = (wId && this.player.weapons) ? (this.player.weapons[wId] || 0) : 0;
+    const iconEl = document.getElementById('weaponIcon');
+    const nameEl = document.getElementById('weaponName');
+    const ammoEl = document.getElementById('weaponAmmo');
+    const fireBtn = document.getElementById('btnFire');
+    const crosshair = document.getElementById('crosshair');
+
+    if (iconEl) iconEl.textContent = def ? def.icon : '✋';
+    if (nameEl) nameEl.textContent = def ? def.name : '徒手（街頭可撿槍）';
+    if (ammoEl) ammoEl.textContent = def ? `${ammo} 發` : '--';
+    if (fireBtn) fireBtn.disabled = !def || ammo <= 0 || !!this.player.inVehicle;
+    if (crosshair) crosshair.classList.toggle('hidden', !def || !!this.player.inVehicle || !this.running || this.paused);
+
+    // 同步 [1/2/3] 武器快捷格高亮
+    for (const key of ['pistol', 'smg', 'shotgun']) {
+      const slotEl = document.getElementById(`wSlot_${key}`);
+      if (!slotEl) continue;
+      const cnt = (this.player.weapons && this.player.weapons[key]) || 0;
+      const active = wId === key;
+      slotEl.className = active
+        ? 'px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 font-black'
+        : (cnt > 0 ? 'px-1.5 py-0.5 rounded bg-slate-700 text-amber-200 font-bold' : 'px-1.5 py-0.5 rounded bg-slate-900/70 text-slate-500');
+    }
   }
 
   updateSceneUI() {
@@ -817,17 +1041,19 @@ attachEngineMethods(class UiEngineMixin {
 
   showToast(message, tone = 'teal') {
     const container = document.getElementById('toastContainer');
+    if (!container) return;
+    while (container.children.length >= 3) container.removeChild(container.firstChild);
     const div = document.createElement('div');
     const styles = {
-      teal: 'bg-teal-950/95 border-teal-400 text-teal-100',
-      amber: 'bg-amber-950/95 border-amber-400 text-amber-100',
-      red: 'bg-rose-950/95 border-rose-400 text-rose-100',
-      purple: 'bg-purple-950/95 border-purple-400 text-purple-100'
+      teal: 'bg-sky-950/95 border-cyan-400 text-cyan-50',
+      amber: 'bg-amber-950/95 border-amber-400 text-amber-50',
+      red: 'bg-rose-950/95 border-rose-400 text-rose-50',
+      purple: 'bg-purple-950/95 border-purple-400 text-purple-50'
     };
-    div.className = `toast-anim px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-bold shadow-xl text-center ${styles[tone] || styles.teal}`;
+    div.className = `toast-anim px-3.5 py-2 rounded-xl border text-xs font-bold shadow-xl text-center ${styles[tone] || styles.teal}`;
     div.textContent = message;
     container.appendChild(div);
-    setTimeout(() => div.remove(), 3500);
+    setTimeout(() => div.remove(), 3000);
   }
 
   showEndingModal({ icon, tag, title, desc, continueLabel, onContinue }) {
@@ -865,8 +1091,19 @@ attachEngineMethods(class UiEngineMixin {
     }
   }
 
+  clearAllKeys() {
+    this.keys = {};
+    this.codes = {};
+    if (this.player) this.player.firingHeld = false;
+  }
+
   initBindings() {
+    this.codes = {};
     window.addEventListener('resize', () => this.resize());
+    window.addEventListener('blur', () => this.clearAllKeys());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.clearAllKeys();
+    });
 
     // 點擊任何介面按鈕後自動失焦，避免按空白鍵 (Space) 誤觸最後點過的按鈕！
     document.addEventListener('click', (e) => {
@@ -876,16 +1113,30 @@ attachEngineMethods(class UiEngineMixin {
       }
     });
 
-    // 鍵盤操作（方向鍵 ↑↓←→ 與 WASD 專責移動／開車，並防止瀏覽器捲動）
+    // 鍵盤操作（以實體按鍵 e.code 為主，徹底杜絕中文注音輸入法、Shift 或失焦導致「卡鍵自己走路」！）
     window.addEventListener('keydown', (e) => {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
-      const k = e.key.toLowerCase();
-      if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const k = (e.key || '').toLowerCase();
+      if (e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
         e.preventDefault();
       }
       this.keys[k] = true;
-      if (k === 'escape' && !document.getElementById('interactionModal').classList.contains('hidden')) {
-        this.closeModal();
+      if (e.code) this.codes[e.code] = true;
+      if (e.code === 'Escape' || k === 'escape') {
+        this.clearAllKeys();
+        if (this._fullMapOpen && typeof this.closeFullMap === 'function') {
+          this.closeFullMap();
+          return;
+        }
+        if (!document.getElementById('interactionModal').classList.contains('hidden')) {
+          this.closeModal();
+          return;
+        }
+      }
+      if ((e.code === 'KeyM' || k === 'm') && this.running && document.getElementById('interactionModal').classList.contains('hidden') && typeof this.toggleFullMap === 'function') {
+        e.preventDefault();
+        this.clearAllKeys();
+        this.toggleFullMap();
         return;
       }
       if (this.paused || !this.running) return;
@@ -894,32 +1145,53 @@ attachEngineMethods(class UiEngineMixin {
         // 開車時空白鍵專責手煞車甩尾，不切換讀心視野
         if (!this.player.inVehicle) this.toggleMindVision();
       }
-      else if (k === 'g') this.toggleVehicle();
-      else if (k === 'v') this.toggleCameraMode();
-      else if (k === 'e') this.performDeepProbe();
-      else if (k === 'q') this.mimicNearestNpc();
-      else if (k === 'r') this.togglePropForm();
-      else if (k === 't') this.toggleTrueForm();
-      else if (k === 'f') this.performInteract();
+      else if (e.code === 'KeyG' || k === 'g') this.toggleVehicle();
+      else if (e.code === 'KeyV' || k === 'v') this.toggleCameraMode();
+      else if (e.code === 'KeyE' || k === 'e') this.performDeepProbe();
+      else if (e.code === 'KeyQ' || k === 'q') this.mimicNearestNpc();
+      else if (e.code === 'KeyR' || k === 'r') this.togglePropForm();
+      else if (e.code === 'KeyT' || k === 't') this.toggleTrueForm();
+      else if (e.code === 'KeyF' || k === 'f') this.performInteract();
+      else if (e.code === 'KeyJ' || k === 'j') {
+        this.player.firingHeld = true;
+        this.firePlayerWeapon();
+      }
+      else if (e.code === 'Digit1' || k === '1') this.equipWeapon('pistol');
+      else if (e.code === 'Digit2' || k === '2') this.equipWeapon('smg');
+      else if (e.code === 'Digit3' || k === '3') this.equipWeapon('shotgun');
+      else if (e.code === 'Digit0' || k === '0') this.equipWeapon(null);
     });
 
     window.addEventListener('keyup', (e) => {
-      this.keys[e.key.toLowerCase()] = false;
+      const k = (e.key || '').toLowerCase();
+      this.keys[k] = false;
+      if (e.code) this.codes[e.code] = false;
+      if (e.code === 'KeyJ' || k === 'j') this.player.firingHeld = false;
     });
 
-    // 滑鼠專責控制 3D 攝影機視角（點畫面進入 GTA 自由滑鼠視角，ESC 解鎖；未鎖定時拖曳同樣只轉視角、絕不觸發移動！）
+    // 滑鼠專責控制 3D 攝影機視角（視角鎖定時左鍵直接開火反擊！退出鎖定立即清空按鍵防卡鍵！）
     document.addEventListener('pointerlockchange', () => {
       const locked = document.pointerLockElement === this.canvas;
       const badge = document.getElementById('mouseLockBadge');
       if (badge) badge.classList.toggle('hidden', !locked);
+      if (!locked) this.clearAllKeys();
     });
+
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
     this.canvas.addEventListener('mousedown', (e) => {
       audio.init();
+      // 右鍵或視角鎖定時左鍵 → 裝備武器時立即開火（並支援長按連發！）
+      if (this.running && !this.paused && !this.player.inVehicle && this.player.equippedWeapon &&
+          (e.button === 2 || (e.button === 0 && document.pointerLockElement === this.canvas))) {
+        this.player.firingHeld = true;
+        this.firePlayerWeapon();
+        return;
+      }
       this.isDragging = true;
       this.dragMoved = false;
       this.lastPointer = { x: e.clientX, y: e.clientY };
-      if (this.running && !this.paused && document.pointerLockElement !== this.canvas && this.canvas.requestPointerLock) {
+      if (e.button === 0 && this.running && !this.paused && document.pointerLockElement !== this.canvas && this.canvas.requestPointerLock) {
         try {
           const p = this.canvas.requestPointerLock();
           if (p && typeof p.catch === 'function') p.catch(() => {});
@@ -928,12 +1200,15 @@ attachEngineMethods(class UiEngineMixin {
     });
 
     window.addEventListener('mousemove', (e) => {
+      // 完整 FPS 360° 水平無上限轉動＋自由抬頭仰角（持槍可抬頭至 -0.45 弧度平視／仰射，不再鎖在低頭俯視！）
+      const minPitch = (!this.player.inVehicle && this.player.equippedWeapon) ? -0.45 : -0.15;
+      const maxPitch = 1.22;
       if (document.pointerLockElement === this.canvas) {
         const dx = e.movementX || 0;
         const dy = e.movementY || 0;
         if (dx !== 0 || dy !== 0) {
-          this.camYaw -= dx * 0.0042;
-          this.camPitch = Math.max(0.16, Math.min(1.28, this.camPitch + dy * 0.0036));
+          this.camYaw -= dx * 0.0038;
+          this.camPitch = Math.max(minPitch, Math.min(maxPitch, this.camPitch + dy * 0.0032));
           this.userOrbitTimer = 2.4;
         }
         return;
@@ -943,8 +1218,8 @@ attachEngineMethods(class UiEngineMixin {
       const dy = e.clientY - this.lastPointer.y;
       if (Math.hypot(dx, dy) > 2) this.dragMoved = true;
       if (this.dragMoved) {
-        this.camYaw -= dx * 0.0065;
-        this.camPitch = Math.max(0.16, Math.min(1.28, this.camPitch + dy * 0.0055));
+        this.camYaw -= dx * 0.0095;
+        this.camPitch = Math.max(minPitch, Math.min(maxPitch, this.camPitch + dy * 0.006));
         this.userOrbitTimer = 2.4;
       }
       this.lastPointer = { x: e.clientX, y: e.clientY };
@@ -952,6 +1227,7 @@ attachEngineMethods(class UiEngineMixin {
 
     window.addEventListener('mouseup', () => {
       this.isDragging = false;
+      this.player.firingHeld = false;
     });
 
     // 滑鼠滾輪縮放視距（向上滾拉近鏡頭、向下滾拉遠鏡頭，符合 3D 遊戲直覺）
@@ -988,13 +1264,53 @@ attachEngineMethods(class UiEngineMixin {
       this.isDragging = false;
     });
 
-    // 底部按鈕與頂部功能鍵
+    // 底部按鈕、左下可展開 GTA 大地圖與頂部硬體加速功能鍵
+    const minimapWrap = document.getElementById('minimapWrap');
+    if (minimapWrap) {
+      minimapWrap.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (typeof this.openFullMap === 'function') this.openFullMap();
+      });
+    }
+    const hwDrawer = document.getElementById('hwDrawer');
     const perfBtn = document.getElementById('togglePerfModeBtn');
-    if (perfBtn) perfBtn.addEventListener('click', () => this.togglePerfMode());
+    if (perfBtn) {
+      perfBtn.addEventListener('click', () => {
+        if (hwDrawer) {
+          document.getElementById('intelDrawer').classList.add('hidden');
+          document.getElementById('gltfDrawer').classList.add('hidden');
+          document.getElementById('osmDrawer').classList.add('hidden');
+          hwDrawer.classList.toggle('hidden');
+          if (!hwDrawer.classList.contains('hidden') && typeof this.updateHardwarePanel === 'function') {
+            this.updateHardwarePanel();
+          }
+        } else {
+          this.togglePerfMode();
+        }
+      });
+    }
+    const closeHwBtn = document.getElementById('closeHwBtn');
+    if (closeHwBtn && hwDrawer) closeHwBtn.addEventListener('click', () => hwDrawer.classList.add('hidden'));
+    if (hwDrawer) {
+      hwDrawer.addEventListener('click', (e) => {
+        const pBtn = e.target.closest('[data-hw-profile]');
+        if (pBtn && typeof this.applyHardwareProfile === 'function') {
+          this.applyHardwareProfile(pBtn.getAttribute('data-hw-profile'));
+        }
+      });
+    }
     const camBtn = document.getElementById('toggleCamModeBtn');
     if (camBtn) camBtn.addEventListener('click', () => this.toggleCameraMode());
     const vehBtn = document.getElementById('btnVehicle');
     if (vehBtn) vehBtn.addEventListener('click', () => this.toggleVehicle());
+    const fireBtn = document.getElementById('btnFire');
+    if (fireBtn) fireBtn.addEventListener('click', () => this.firePlayerWeapon());
+    const sPistol = document.getElementById('wSlot_pistol');
+    if (sPistol) sPistol.addEventListener('click', () => this.equipWeapon('pistol'));
+    const sSmg = document.getElementById('wSlot_smg');
+    if (sSmg) sSmg.addEventListener('click', () => this.equipWeapon('smg'));
+    const sShot = document.getElementById('wSlot_shotgun');
+    if (sShot) sShot.addEventListener('click', () => this.equipWeapon('shotgun'));
     const abandonBtn = document.getElementById('abandonQuestBtn');
     if (abandonBtn) abandonBtn.addEventListener('click', () => this.abandonQuest());
     document.getElementById('btnMindVision').addEventListener('click', () => this.toggleMindVision());
@@ -1007,6 +1323,7 @@ attachEngineMethods(class UiEngineMixin {
     document.getElementById('toggleInfoBtn').addEventListener('click', () => {
       document.getElementById('gltfDrawer').classList.add('hidden');
       document.getElementById('osmDrawer').classList.add('hidden');
+      const hw = document.getElementById('hwDrawer'); if (hw) hw.classList.add('hidden');
       document.getElementById('intelDrawer').classList.toggle('hidden');
     });
     document.getElementById('closeIntelBtn').addEventListener('click', () => {
@@ -1018,12 +1335,23 @@ attachEngineMethods(class UiEngineMixin {
     document.getElementById('toggleOsmBtn').addEventListener('click', () => {
       document.getElementById('intelDrawer').classList.add('hidden');
       document.getElementById('gltfDrawer').classList.add('hidden');
+      const hw = document.getElementById('hwDrawer'); if (hw) hw.classList.add('hidden');
       osmDrawer.classList.toggle('hidden');
     });
     document.getElementById('closeOsmBtn').addEventListener('click', () => {
       osmDrawer.classList.add('hidden');
     });
     document.getElementById('osmPresetList').addEventListener('click', (e) => {
+      const driveBtn = e.target.closest('[data-osm-drive]');
+      if (driveBtn) {
+        const key = driveBtn.getAttribute('data-osm-drive');
+        const preset = OSM_PRESETS[key];
+        if (preset && typeof this.setTaiwanDestination === 'function') {
+          osmDrawer.classList.add('hidden');
+          this.setTaiwanDestination(preset.lat, preset.lon, preset.name.split('（')[0]);
+        }
+        return;
+      }
       const btn = e.target.closest('[data-osm-preset]');
       if (!btn) return;
       const key = btn.getAttribute('data-osm-preset');
@@ -1033,20 +1361,22 @@ attachEngineMethods(class UiEngineMixin {
         this.loadOSMArea(preset.lat, preset.lon, preset.name);
       }
     });
-    document.getElementById('osmLoadCustomBtn').addEventListener('click', () => {
+    const runCustomSearch = (mode = 'drive') => {
       const raw = (document.getElementById('osmCoordInput').value || '').trim();
-      const m = raw.match(/(-?\d+(?:\.\d+)?)\s*[,，\s]+\s*(-?\d+(?:\.\d+)?)/);
-      if (!m) {
-        this.showToast('請輸入正確經緯度格式，例如：25.0423, 121.5068', 'amber');
-        return;
-      }
-      const lat = parseFloat(m[1]), lon = parseFloat(m[2]);
-      if (lat < -85 || lat > 85 || lon < -180 || lon > 180) {
-        this.showToast('經緯度數值超出範圍！', 'amber');
+      if (!raw) {
+        this.showToast('請輸入全台灣任意地名（如 九份、太魯閣、阿里山）或經緯度！', 'amber');
         return;
       }
       osmDrawer.classList.add('hidden');
-      this.loadOSMArea(lat, lon, `自訂實景 (${lat.toFixed(4)}, ${lon.toFixed(4)})`);
+      if (typeof this.searchAndLoadTaiwanPlace === 'function') {
+        this.searchAndLoadTaiwanPlace(raw, mode);
+      }
+    };
+    const driveCustomBtn = document.getElementById('osmDriveCustomBtn');
+    if (driveCustomBtn) driveCustomBtn.addEventListener('click', () => runCustomSearch('drive'));
+    document.getElementById('osmLoadCustomBtn').addEventListener('click', () => runCustomSearch('teleport'));
+    document.getElementById('osmCoordInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') runCustomSearch('drive');
     });
 
     // glTF / GLB 3D 模型管理面板互動綁定
@@ -1055,6 +1385,7 @@ attachEngineMethods(class UiEngineMixin {
     document.getElementById('toggleGltfBtn').addEventListener('click', () => {
       document.getElementById('intelDrawer').classList.add('hidden');
       document.getElementById('osmDrawer').classList.add('hidden');
+      const hw = document.getElementById('hwDrawer'); if (hw) hw.classList.add('hidden');
       gltfDrawer.classList.toggle('hidden');
       GLTFAssetManager._notifyUI();
     });
@@ -1210,6 +1541,10 @@ attachEngineMethods(class UiEngineMixin {
         text += ` · tex ${mem.textures} geo ${mem.geometries} prog ${progs} calls ${calls} · ${(this._lastFrameMs || 0).toFixed(1)}ms`;
       }
       this._fpsMeterEl.textContent = text;
+    }
+    const hwEl = document.getElementById('hwDrawer');
+    if (hwEl && !hwEl.classList.contains('hidden') && typeof this.updateHardwarePanel === 'function') {
+      this.updateHardwarePanel();
     }
   }
 

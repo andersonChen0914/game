@@ -8,12 +8,49 @@ attachEngineMethods(class OsmEngineMixin {
     }
     this.showToast(`🗺️ 正在高速串流 OpenStreetMap 實景：${label}...`, 'teal');
 
-    // 先確保玩家安全卸離舊車（絕不誤刪玩家本人 3D 模型）
+    // 先確保玩家安全卸離舊車並清理前一個城市的戰鬥殘留、屍體、追緝、舊任務與舊 AI 反制徽章！
     this.detachPlayerFromVehicle();
+    const isCitySwitch = !!(this.osmMapData && this.osmMapData.label !== label);
+    if (isCitySwitch) {
+      this.wantedStars = 0;
+      this.wantedHeat = 0;
+      this.wantedCooldownTimer = 0;
+      this.bustProgress = 0;
+      this.alert = 0;
+      this.countermeasures.clear();
+      if (typeof this.renderAIBadges === 'function') this.renderAIBadges();
+      if (this.bullets) {
+        for (const b of this.bullets) { if (b.mesh) this.fxGroup.remove(b.mesh); }
+        this.bullets = [];
+      }
+      if (this.activeQuest) {
+        this.activeQuest = null;
+        if (this.questBeacon) this.questBeacon.visible = false;
+      }
+      if (this.taiwanNav) this.taiwanNav = null;
+      if (this.player) this.player.hp = this.player.maxHp || 100;
+    }
+
+    // 切換到不同台灣城市／地區時，徹底清空舊 NPC 3D 模型並「重新生成當地專屬不重複的在地 NPC 陣容」！
+    if (typeof generateRegionalNPCs === 'function' && (isCitySwitch || !this.npcs || this.npcs.length === 0)) {
+      this.clearGroup(this.entityGroup);
+      this.npcs = generateRegionalNPCs(lat, lon, label);
+      for (const n of this.npcs) this.attachNpcMesh(n);
+      if (this._labelNodes) {
+        for (const [k, el] of this._labelNodes.entries()) {
+          if (k.startsWith('npc_') || k.startsWith('bub_')) {
+            el.remove();
+            this._labelNodes.delete(k);
+          }
+        }
+      }
+    }
 
     const pxPerM = 14.0;          // 1 公尺 = 14 邏輯 px = 0.70 3D 單位
-    const chunkM = 240;           // 升級為 240m × 240m 大區塊：首發 1 次請求即覆蓋周圍 4~6 個街廓！
+    const chunkM = 360;           // 360m × 360m 建築與地貌細節區塊（減少 60% 請求量避免限流）
     const chunkPx = chunkM * pxPerM;
+    const macroM = 1080;          // 1.08km × 1.08km 連續公路・橋樑・河川骨幹（剛好 = 3 × 360m，預載周圍 3.24km 連續路網不斷線！）
+    const macroPx = macroM * pxPerM;
     const mPerLat = 111320;
     const mPerLon = 111320 * Math.cos((lat * Math.PI) / 180);
 
@@ -24,24 +61,49 @@ attachEngineMethods(class OsmEngineMixin {
       label,
       lat0: lat,
       lon0: lon,
+      baseElevM: undefined,
       pxPerM,
       chunkM,
       chunkPx,
+      macroM,
+      macroPx,
       mPerLat,
       mPerLon,
       chunks: new Map(),
-      seenWayIds: new Set(),
+      macroChunks: new Map(),
+      activeBuildingIds: new Set(),
       buildings: [],
       roads: [],
       roadSpots: [],
+      bridges: [],
+      bridgeRails: [],
+      waters: [],
       inFlightCount: 0,
-      maxConcurrent: 2,          // 雙鏡像並發下載，串流速度提升 3~4 倍！
+      maxConcurrent: 2,
       mirrorCursor: 0,
       lastFetchAt: 0,
       checkTimer: 0,
       recycleTimer: 0,
       initialPlaced: false
     };
+
+    // 同步預載周圍 3×3 免費開源 AWS Terrarium DEM 圖磚（54km × 54km 真實海拔一次備妥，跨縣市無縫不中斷！）
+    TaiwanElevation.onTileReady = () => {
+      if (this.osmMapData && this.osmMapData.baseElevM === undefined) {
+        const bm = TaiwanElevation.sampleMeters(this.osmMapData.lat0, this.osmMapData.lon0);
+        if (bm !== null) this.osmMapData.baseElevM = bm;
+      }
+      this._terrainDirty = true;
+    };
+    const demPromise = TaiwanElevation.ensureSurroundingTiles(lat, lon).then(() => {
+      if (this.osmMapData && this.osmMapData.sessionId === sessionId) {
+        const bm = TaiwanElevation.sampleMeters(lat, lon);
+        if (bm !== null && this.osmMapData.baseElevM === undefined) {
+          this.osmMapData.baseElevM = bm;
+        }
+        this._terrainDirty = true;
+      }
+    });
 
     this.mode = 'town';
     this.buildTownWorld3D();
@@ -50,11 +112,17 @@ attachEngineMethods(class OsmEngineMixin {
     this.updateIdentityUI();
     this.updateHUD();
 
-    // 首發一次載入較大核心區域（320m × 320m），進場瞬間即有完整繁華街區！
-    const ok = await this._fetchOSMChunk(0, 0, 1.35);
+    // 先等中心 DEM 最多 1.2s（快取時 <5ms），並先載入「1.08km 連續公路骨幹」建立完整車道淨空，再載入「360m 建築群」確保任何建築絕不蓋在路中間！
+    await Promise.race([demPromise, new Promise(r => setTimeout(r, 1200))]);
+    if (this.osmMapData && this.osmMapData.sessionId === sessionId && this.osmMapData.baseElevM === undefined) {
+      this.osmMapData.baseElevM = 10;
+    }
+    const macroOk = await this._fetchMacroRoadChunk(0, 0);
+    if (!this.osmMapData || this.osmMapData.sessionId !== sessionId) return;
+    const detailOk = await this._fetchOSMChunk(0, 0);
     if (!this.osmMapData || this.osmMapData.sessionId !== sessionId) return;
 
-    if (!ok) {
+    if (!macroOk && !detailOk) {
       this._updateOsmStreamPill();
       this.showToast('⚠️ OpenStreetMap 伺服器暫時忙碌，系統將自動重試載入。', 'amber');
       if (statusBox) {
@@ -66,8 +134,8 @@ attachEngineMethods(class OsmEngineMixin {
     this._placeInitialOSMEntities();
     this.updateDayNightLighting3D(true);
     this._updateOsmStreamPill();
-    this.showToast(`⚡ 已進入【${label}】高速無限串流實景（無空氣牆，支援快取秒載）！`, 'teal');
-    this.addLog(`🗺️ 啟動 OSM 高速無限串流：${label}`);
+    this.showToast(`🛣️ 已進入【${label}】全台灣連續公路實景（1.08km 連續路網＋跨橋無接縫）！`, 'teal');
+    this.addLog(`🗺️ 啟動全台灣連續公路串流：${label}`);
   }
 
   _osmChunkKey(cx, cy) { return `${cx},${cy}`; }
@@ -79,11 +147,12 @@ attachEngineMethods(class OsmEngineMixin {
     };
   }
 
-  _osmChunkBBox(osm, cx, cy, spanScale = 1.0) {
-    const halfM = osm.chunkM * 0.5 * spanScale;
-    const centerEastM = cx * osm.chunkM;
-    const centerSouthM = cy * osm.chunkM;
-    const padM = 10;
+  _osmChunkBBox(osm, cx, cy, spanScale = 1.0, customSizeM = null, customPadM = 30) {
+    const sizeM = customSizeM || osm.chunkM;
+    const halfM = sizeM * 0.5 * spanScale;
+    const centerEastM = cx * sizeM;
+    const centerSouthM = cy * sizeM;
+    const padM = customPadM;
     const wLon = osm.lon0 + (centerEastM - halfM - padM) / osm.mPerLon;
     const eLon = osm.lon0 + (centerEastM + halfM + padM) / osm.mPerLon;
     const nLat = osm.lat0 - (centerSouthM - halfM - padM) / osm.mPerLat;
@@ -101,38 +170,37 @@ attachEngineMethods(class OsmEngineMixin {
     }
     let readyCount = 0;
     for (const ch of osm.chunks.values()) if (ch.status === 'ready') readyCount++;
+    let macroReady = 0;
+    if (osm.macroChunks) {
+      for (const mc of osm.macroChunks.values()) if (mc.status === 'ready') macroReady++;
+    }
     const bCount = osm.buildings.length;
     const rCount = osm.roads.length;
     if (pill) {
       pill.classList.remove('hidden');
       pill.innerHTML = osm.inFlightCount > 0
-        ? `<i class="fa-solid fa-satellite-dish fa-spin mr-1 text-amber-300"></i>高速串流中 (${osm.inFlightCount}) · ${readyCount} 區塊 / ${bCount} 棟`
-        : `<i class="fa-solid fa-bolt mr-1 text-emerald-300"></i>高速即時串流 · ${readyCount} 區塊 / ${bCount} 棟`;
+        ? `<i class="fa-solid fa-satellite-dish fa-spin mr-1 text-amber-300"></i>連續串流中 (${osm.inFlightCount}) · ${macroReady} 公路網 / ${bCount} 棟`
+        : `<i class="fa-solid fa-road mr-1 text-emerald-300"></i>連續路網 ${macroReady} 區 · ${rCount} 道路 / ${bCount} 棟`;
     }
     if (statusBox) {
-      statusBox.innerHTML = `目前實景：<strong class="text-emerald-300">${osm.label}</strong>（<span class="text-sky-300">雙通道高速串流 · 無空氣牆</span>）<br><span class="font-mono-tech text-slate-400">已渲染 ${readyCount} 大街區 · ${bCount} 棟多邊形建築 · ${rCount} 條道路（支援秒載快取）</span>`;
+      statusBox.innerHTML = `目前實景：<strong class="text-emerald-300">${osm.label}</strong>（<span class="text-sky-300">1.08km 連續公路骨幹 · 無縫相連</span>）<br><span class="font-mono-tech text-slate-400">已連接 ${macroReady} 大公路網 · ${rCount} 條道路 · ${readyCount} 建築區 (${bCount} 棟)</span>`;
     }
   }
 
-  async _fetchOSMChunk(cx, cy, spanScale = 1.0) {
+  // 共用 Overpass 4 鏡像輪詢請求器（含自動錯峰、快取壓縮與重試容錯）
+  async _queryOverpassWays(cacheKey, query) {
     const osm = this.osmMapData;
-    if (!osm) return false;
-    const key = this._osmChunkKey(cx, cy);
-    const existing = osm.chunks.get(key);
-    if (existing && (existing.status === 'ready' || existing.status === 'loading')) return true;
-
+    if (!osm) return null;
     const sessionId = osm.sessionId;
-    const chunkRec = {
-      cx, cy, key, status: 'loading',
-      group: null, roads: [], buildings: [], colliders: [], roadSpots: [], lights: [], retryAt: 0
-    };
-    osm.chunks.set(key, chunkRec);
 
-    const { sLat, wLon, nLat, eLon } = this._osmChunkBBox(osm, cx, cy, spanScale);
-    const cacheKey = `${sLat.toFixed(4)},${wLon.toFixed(4)},${nLat.toFixed(4)},${eLon.toFixed(4)}`;
-
-    // 1. 優先命中記憶體／瀏覽器 sessionStorage 快取（< 5ms 瞬間秒載！）
     let elements = this._osmRawCache ? this._osmRawCache.get(cacheKey) : null;
+    if (!elements && typeof TaiwanCacheDB !== 'undefined') {
+      const idbVal = await TaiwanCacheDB.get('osm', cacheKey);
+      if (idbVal && Array.isArray(idbVal)) {
+        elements = idbVal;
+        if (this._osmRawCache) this._osmRawCache.set(cacheKey, elements);
+      }
+    }
     if (!elements) {
       try {
         const cachedStr = sessionStorage.getItem('osm_c_' + cacheKey);
@@ -142,65 +210,138 @@ attachEngineMethods(class OsmEngineMixin {
         }
       } catch (e) {}
     }
+    if (elements) {
+      if (typeof HardwareAccel !== 'undefined') HardwareAccel.cacheHits++;
+      return elements;
+    }
 
-    if (!elements) {
-      osm.inFlightCount++;
-      osm.lastFetchAt = performance.now();
-      this._updateOsmStreamPill();
+    osm.inFlightCount++;
+    osm.lastFetchAt = performance.now();
+    this._updateOsmStreamPill();
 
-      // 使用精簡 `out geom qt;`（直接內嵌幾何點，省去傳輸上萬筆孤立 node，速度提升約 50%！）
-      const query = `[out:json][timeout:10];(way["building"](${sLat.toFixed(6)},${wLon.toFixed(6)},${nLat.toFixed(6)},${eLon.toFixed(6)});way["highway"](${sLat.toFixed(6)},${wLon.toFixed(6)},${nLat.toFixed(6)},${eLon.toFixed(6)}););out geom qt;`;
-      const allEndpoints = [
-        'https://overpass-api.de/api/interpreter',
-        'https://lz4.overpass-api.de/api/interpreter',
-        'https://overpass.kumi.systems/api/interpreter'
-      ];
-      // 輪詢分散到不同 Overpass 鏡像站以支援雙並發加速不限流
-      const startIdx = (osm.mirrorCursor++) % allEndpoints.length;
-      const endpoints = [
-        allEndpoints[startIdx],
-        allEndpoints[(startIdx + 1) % allEndpoints.length],
-        allEndpoints[(startIdx + 2) % allEndpoints.length]
-      ];
+    const allEndpoints = [
+      'https://overpass-api.de/api/interpreter',
+      'https://lz4.overpass-api.de/api/interpreter',
+      'https://overpass.kumi.systems/api/interpreter',
+      'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
+    ];
+    const startIdx = (osm.mirrorCursor++) % allEndpoints.length;
+    const endpoints = [];
+    for (let i = 0; i < allEndpoints.length; i++) {
+      endpoints.push(allEndpoints[(startIdx + i) % allEndpoints.length]);
+    }
 
+    let compact = null;
+    // 優先交由多核心 CPU Web Worker 背景執行緒下載＋解析＋壓縮 OSM JSON（主執行緒零卡頓！）
+    if (typeof HardwareAccel !== 'undefined' && HardwareAccel.workerEnabled) {
+      try {
+        compact = await HardwareAccel.runTask('fetchAndCompactOSM', { endpoints, query });
+      } catch (e) {
+        compact = null;
+      }
+    }
+    if (!compact) {
+      let rawEls = null;
       for (const ep of endpoints) {
         try {
           const resp = await fetch(`${ep}?data=${encodeURIComponent(query)}`);
           if (!resp.ok) continue;
           const json = await resp.json();
           if (json && Array.isArray(json.elements)) {
-            elements = json.elements;
+            rawEls = json.elements;
             break;
           }
-        } catch (err) {
-          console.warn('[OSM Turbo]', key, ep, err);
-        }
+        } catch (err) {}
       }
-
-      if (!this.osmMapData || this.osmMapData.sessionId !== sessionId) return false;
-      osm.inFlightCount = Math.max(0, osm.inFlightCount - 1);
-
-      if (elements && elements.length > 0) {
-        // 壓縮精簡後寫入記憶體與 sessionStorage 快取
-        const compact = elements.filter(el => el.type === 'way' && el.tags && Array.isArray(el.geometry)).map(el => ({
-          id: el.id,
-          b: el.tags.building ? 1 : 0,
-          hw: el.tags.highway || '',
-          lv: parseFloat(el.tags['building:levels']) || 0,
-          hm: parseFloat(el.tags.height) || 0,
-          nm: el.tags['name:zh'] || el.tags.name || '',
-          g: el.geometry.map(p => [+(p.lat.toFixed(6)), +(p.lon.toFixed(6))])
-        }));
-        elements = compact;
-        if (this._osmRawCache) this._osmRawCache.set(cacheKey, compact);
-        try { sessionStorage.setItem('osm_c_' + cacheKey, JSON.stringify(compact)); } catch (e) {}
+      if (rawEls && rawEls.length > 0) {
+        compact = [];
+        for (const el of rawEls) {
+          if (!el || !el.tags) continue;
+          const t = el.tags;
+          if (el.type === 'relation' && Array.isArray(el.members)) {
+            const isWaterRel = t.natural === 'water' || t.waterway === 'riverbank' || t.landuse === 'reservoir';
+            if (!isWaterRel) continue;
+            el.members.forEach((mem, mi) => {
+              if (!mem || mem.role === 'inner' || !Array.isArray(mem.geometry) || mem.geometry.length < 3) return;
+              compact.push({
+                id: el.id * 100 + mi,
+                b: 0, hw: '', br: 0, ly: 0, wt: 'riverbank', lu: '', lv: 0, hm: 0,
+                nm: t['name:zh'] || t.name || '',
+                g: mem.geometry.map(p => [+(p.lat.toFixed(6)), +(p.lon.toFixed(6))])
+              });
+            });
+            continue;
+          }
+          if (el.type !== 'way' || !Array.isArray(el.geometry)) continue;
+          const layerVal = parseInt(t.layer, 10) || 0;
+          const minH = parseFloat(t['min_height']) || 0;
+          const minLv = parseFloat(t['building:min_level']) || 0;
+          const isSolidGroundBldg = !!t.building &&
+            layerVal >= 0 &&
+            t.location !== 'underground' &&
+            minH < 2.8 &&
+            minLv < 1 &&
+            !/^(roof|canopy|bridge|carport|tunnel|viaduct)$/i.test(t.building);
+          const isWater = (t.natural === 'water' || t.landuse === 'reservoir' || t.waterway) ? (t.waterway || 'water') : '';
+          const biome = (t.landuse === 'farmland') ? 'farm'
+            : ((t.natural === 'wood' || t.landuse === 'forest') ? 'forest'
+              : ((t.natural === 'sand' || t.natural === 'beach') ? 'sand'
+                : ((t.leisure === 'park' || t.leisure === 'garden' || t.landuse === 'grass' || t.landuse === 'meadow') ? 'park' : '')));
+          compact.push({
+            id: el.id,
+            b: isSolidGroundBldg ? 1 : 0,
+            hw: t.highway || '',
+            br: (t.bridge && t.bridge !== 'no') ? 1 : 0,
+            ly: layerVal,
+            wt: isWater,
+            lu: biome,
+            lv: parseFloat(t['building:levels']) || 0,
+            hm: parseFloat(t.height) || 0,
+            nm: t['name:zh'] || t.name || '',
+            g: el.geometry.map(p => [+(p.lat.toFixed(6)), +(p.lon.toFixed(6))])
+          });
+        }
       }
     }
 
+    if (!this.osmMapData || this.osmMapData.sessionId !== sessionId) return null;
+    osm.inFlightCount = Math.max(0, osm.inFlightCount - 1);
+
+    if (compact && compact.length > 0) {
+      if (this._osmRawCache) this._osmRawCache.set(cacheKey, compact);
+      if (typeof TaiwanCacheDB !== 'undefined') TaiwanCacheDB.put('osm', cacheKey, compact);
+      try { sessionStorage.setItem('osm_c_' + cacheKey, JSON.stringify(compact)); } catch (e) {}
+      return compact;
+    }
+    return null;
+  }
+
+  // Layer A：1.08km × 1.08km 全台灣連續公路、跨河大橋與河川骨幹（一次覆蓋數公里，開車永遠不中斷！）
+  async _fetchMacroRoadChunk(mcx, mcy) {
+    const osm = this.osmMapData;
+    if (!osm || !osm.macroChunks) return false;
+    const key = this._osmChunkKey(mcx, mcy);
+    const existing = osm.macroChunks.get(key);
+    if (existing && (existing.status === 'ready' || existing.status === 'loading')) return true;
+
+    const sessionId = osm.sessionId;
+    const chunkRec = {
+      cx: mcx, cy: mcy, key, isMacro: true, status: 'loading',
+      group: null, roads: [], buildings: [], colliders: [], roadSpots: [], lights: [], bridges: [], bridgeRails: [], waters: [], wayIds: new Set(), retryAt: 0
+    };
+    osm.macroChunks.set(key, chunkRec);
+
+    const { sLat, wLon, nLat, eLon } = this._osmChunkBBox(osm, mcx, mcy, 1.0, osm.macroM, 60);
+    // 升級 tw4_road_ 加入大型河川 Relation 多邊形（淡水河／基隆河真實寬度！）
+    const cacheKey = `tw4_road_${sLat.toFixed(4)},${wLon.toFixed(4)},${nLat.toFixed(4)},${eLon.toFixed(4)}`;
+    const bb = `${sLat.toFixed(6)},${wLon.toFixed(6)},${nLat.toFixed(6)},${eLon.toFixed(6)}`;
+    const query = `[out:json][timeout:14];(way["highway"~"motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street"](${bb});way["waterway"~"river|riverbank|canal|stream"](${bb});way["natural"="water"](${bb});way["landuse"="reservoir"](${bb});relation["natural"="water"](${bb});relation["waterway"="riverbank"](${bb}););out geom qt;`;
+
+    const elements = await this._queryOverpassWays(cacheKey, query);
     if (!this.osmMapData || this.osmMapData.sessionId !== sessionId) return false;
     if (!elements || elements.length === 0) {
       chunkRec.status = 'retry';
-      chunkRec.retryAt = performance.now() + 5000;
+      chunkRec.retryAt = performance.now() + 4500;
       this._updateOsmStreamPill();
       return false;
     }
@@ -211,6 +352,44 @@ attachEngineMethods(class OsmEngineMixin {
     if (!osm.initialPlaced && osm.roadSpots.length > 0) {
       this._placeInitialOSMEntities();
     }
+    this.updateDayNightLighting3D(false);
+    this._updateOsmStreamPill();
+    return true;
+  }
+
+  // Layer B：360m × 360m 建築群、騎樓商店與台灣地貌（公園／農田／森林／沙灘）
+  async _fetchOSMChunk(cx, cy) {
+    const osm = this.osmMapData;
+    if (!osm) return false;
+    const key = this._osmChunkKey(cx, cy);
+    const existing = osm.chunks.get(key);
+    if (existing && (existing.status === 'ready' || existing.status === 'loading')) return true;
+
+    const sessionId = osm.sessionId;
+    const chunkRec = {
+      cx, cy, key, isMacro: false, status: 'loading',
+      group: null, roads: [], buildings: [], colliders: [], roadSpots: [], lights: [], bridges: [], bridgeRails: [], waters: [], wayIds: new Set(), retryAt: 0
+    };
+    osm.chunks.set(key, chunkRec);
+
+    const { sLat, wLon, nLat, eLon } = this._osmChunkBBox(osm, cx, cy, 1.0, osm.chunkM, 18);
+    // 升級快取版本鍵值 tw4_bldg_ 讓舊快取中的地下街／高架天橋建築自動重抓並套用車道淨空過濾！
+    const cacheKey = `tw4_bldg_${sLat.toFixed(4)},${wLon.toFixed(4)},${nLat.toFixed(4)},${eLon.toFixed(4)}`;
+    const bb = `${sLat.toFixed(6)},${wLon.toFixed(6)},${nLat.toFixed(6)},${eLon.toFixed(6)}`;
+    const query = `[out:json][timeout:12];(way["building"](${bb});way["natural"~"wood|sand|beach"](${bb});way["landuse"~"farmland|forest|meadow|grass"](${bb});way["leisure"~"park|garden"](${bb}););out geom qt;`;
+
+    const elements = await this._queryOverpassWays(cacheKey, query);
+    if (!this.osmMapData || this.osmMapData.sessionId !== sessionId) return false;
+    if (!elements || elements.length === 0) {
+      chunkRec.status = 'retry';
+      chunkRec.retryAt = performance.now() + 5500;
+      this._updateOsmStreamPill();
+      return false;
+    }
+
+    this._buildOSMChunkGeometry(chunkRec, elements);
+    chunkRec.status = 'ready';
+    this._rebuildOSMIndexes();
     this.updateDayNightLighting3D(false);
     this._updateOsmStreamPill();
     return true;
@@ -312,6 +491,29 @@ attachEngineMethods(class OsmEngineMixin {
     const foliageMat = this._osmSharedFoliageMat || (this._osmSharedFoliageMat = new THREE.MeshStandardMaterial({
       color: 0x2f6a34, roughness: 0.86
     }));
+    const waterMat = this._osmSharedWaterMat || (this._osmSharedWaterMat = new THREE.MeshStandardMaterial({
+      color: 0x0e6b8a, roughness: 0.14, metalness: 0.35, transparent: true, opacity: 0.86,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1
+    }));
+    const bridgeConcreteMat = this._osmSharedBridgeMat || (this._osmSharedBridgeMat = new THREE.MeshStandardMaterial({
+      color: 0x94a3b8, roughness: 0.78
+    }));
+    const parkMat = this._osmSharedParkMat || (this._osmSharedParkMat = new THREE.MeshStandardMaterial({
+      map: TextureFactory.grass(), color: 0x86b874, roughness: 0.94,
+      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
+    }));
+    const farmMat = this._osmSharedFarmMat || (this._osmSharedFarmMat = new THREE.MeshStandardMaterial({
+      map: TextureFactory.grass(), color: 0xaab85e, roughness: 0.95,
+      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
+    }));
+    const forestMat = this._osmSharedForestMat || (this._osmSharedForestMat = new THREE.MeshStandardMaterial({
+      map: TextureFactory.grass(), color: 0x457344, roughness: 0.96,
+      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
+    }));
+    const sandMat = this._osmSharedSandMat || (this._osmSharedSandMat = new THREE.MeshStandardMaterial({
+      color: 0xd6c39c, roughness: 0.94,
+      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
+    }));
     const poleMat = this._osmSharedPoleMat || (this._osmSharedPoleMat = new THREE.MeshStandardMaterial({
       color: 0x475569, metalness: 0.5, roughness: 0.4
     }));
@@ -321,9 +523,9 @@ attachEngineMethods(class OsmEngineMixin {
       });
       this.lampBulbMat.userData = { sharedGLTF: true };
     }
-    [asphaltMat, yellowMat, sharedRoofMat, awningMat, shopTrimMat, steelMat, foliageMat, poleMat].forEach(m => { m.userData = { sharedGLTF: true }; });
+    [asphaltMat, yellowMat, sharedRoofMat, awningMat, shopTrimMat, steelMat, foliageMat, waterMat, bridgeConcreteMat, parkMat, farmMat, forestMat, sandMat, poleMat].forEach(m => { m.userData = { sharedGLTF: true }; });
 
-    // 全部 OSM 區塊共用 6 種台北在地建築 PBR 材質＋店面遮雨棚／水塔／植栽批次合併，兼具高度真實多樣性與 120 FPS 極低 Draw Calls！
+    // 全部 OSM 區塊共用台北在地建築 PBR＋橋樑護欄橋墩＋河川水面＋全台農田／森林／公園／沙灘地貌批次合併！
     const sharedWallMats = this._getSharedOSMWallMats();
     const roofShadowBucket = this._createGeoBucket();
     const roofNoShadowBucket = this._createGeoBucket();
@@ -333,6 +535,12 @@ attachEngineMethods(class OsmEngineMixin {
     const shopTrimBucket = this._createGeoBucket();
     const steelBucket = this._createGeoBucket();
     const foliageBucket = this._createGeoBucket();
+    const bridgeBucket = this._createGeoBucket();
+    const waterBucket = this._createGeoBucket();
+    const parkBucket = this._createGeoBucket();
+    const farmBucket = this._createGeoBucket();
+    const forestBucket = this._createGeoBucket();
+    const sandBucket = this._createGeoBucket();
     const asphaltBucket = this._createGeoBucket();
     const yellowBucket = this._createGeoBucket();
     const poleBucket = this._createGeoBucket();
@@ -345,15 +553,144 @@ attachEngineMethods(class OsmEngineMixin {
 
     let bCount = 0;
     let lampCount = 0;
+    const ownerGridPx = chunkRec.isMacro ? osm.macroPx : osm.chunkPx;
+    const activeIds = osm.activeBuildingIds || new Set();
+
+    // 將長折線自動細分為 <= 22m（308px）平滑小段，確保山路完全貼合真實山勢曲線、跨區塊無任何斷裂！
+    const subdividePolyline = (rawPts, maxStepPx = 308) => {
+      const out = [rawPts[0]];
+      for (let i = 0; i < rawPts.length - 1; i++) {
+        const a = rawPts[i], b = rawPts[i + 1];
+        const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+        if (segLen > maxStepPx) {
+          const steps = Math.ceil(segLen / maxStepPx);
+          for (let s = 1; s <= steps; s++) {
+            const t = s / steps;
+            out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+          }
+        } else {
+          out.push(b);
+        }
+      }
+      return out;
+    };
+
+    // 嚴格車道淨空檢測：確保任何建築多邊形（包含地下站體、高架天橋、騎樓過街涵洞、或偏移建築）絕不可蓋在任何行車道路車道上！
+    const isBuildingBlockingAnyRoad = (ring, bMinX, bMaxX, bMinY, bMaxY) => {
+      const roads = osm.roads;
+      if (!roads || roads.length === 0) return false;
+      for (let ri = 0; ri < roads.length; ri++) {
+        const r = roads[ri];
+        const margin = Math.max(24, (r.width || 72) * 0.34);
+        if (r.maxX !== undefined) {
+          if (bMaxX < r.minX - margin || bMinX > r.maxX + margin || bMaxY < r.minY - margin || bMinY > r.maxY + margin) continue;
+        }
+        const rPts = r.pts;
+        const marginSq = margin * margin;
+        for (let i = 0; i < rPts.length - 1; i++) {
+          const a = rPts[i], b = rPts[i + 1];
+          const sMinX = Math.min(a.x, b.x) - margin, sMaxX = Math.max(a.x, b.x) + margin;
+          const sMinY = Math.min(a.y, b.y) - margin, sMaxY = Math.max(a.y, b.y) + margin;
+          if (bMaxX < sMinX || bMinX > sMaxX || bMaxY < sMinY || bMinY > sMaxY) continue;
+
+          const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+          const samples = Math.max(2, Math.min(8, Math.ceil(segLen / 55)));
+          for (let s = 0; s <= samples; s++) {
+            const t = s / samples;
+            const px = a.x + (b.x - a.x) * t;
+            const py = a.y + (b.y - a.y) * t;
+            if (px < bMinX - margin || px > bMaxX + margin || py < bMinY - margin || py > bMaxY + margin) continue;
+            if (this._pointInPolygon(px, py, ring)) return true;
+            // 檢查路中心點到建築多邊形任一邊的最短距離是否侵占柏油車道
+            for (let ei = 0, ej = ring.length - 1; ei < ring.length; ej = ei++) {
+              const ex1 = ring[ej].x, ey1 = ring[ej].y;
+              const ex2 = ring[ei].x, ey2 = ring[ei].y;
+              const edx = ex2 - ex1, edy = ey2 - ey1;
+              const el2 = edx * edx + edy * edy;
+              const et = el2 > 1e-6 ? Math.max(0, Math.min(1, ((px - ex1) * edx + (py - ey1) * edy) / el2)) : 0;
+              const cxp = ex1 + edx * et, cyp = ey1 + edy * et;
+              const d2 = (px - cxp) * (px - cxp) + (py - cyp) * (py - cyp);
+              if (d2 < marginSq) return true;
+            }
+          }
+        }
+      }
+      return false;
+    };
+
+    // 連續節點高程圖（Shared-Node Bridge Height Graph）：
+    // 1) 統計每個精確 OSM 經緯度節點是否接回地面道路、或連接其他橋樑與最高橋面高度
+    // 2) 統一高架橋標準淨高（layer=1 為 3.2m，layer>=2 僅微升至 3.6m），且相連兩段橋樑在共用節點 100% 對齊同一高度，
+    //    徹底根除「橋開一開突然斷成高低兩截懸在半空」的斷層 Bug！
+    const bridgeNodeCount = new Map();
+    const bridgeNodeMaxLift = new Map();
+    const groundRoadNodes = new Set();
+    const allBridgeSegs = [];
+    const allRoadSegs = [];
+    const rawCoordKey = (pair) => `${pair[0].toFixed(5)},${pair[1].toFixed(5)}`;
+    const calcWayBridgeLift = (el) => {
+      const isBr = !!(el.br || (el.ly && el.ly > 0));
+      if (!isBr) return 0;
+      return (el.ly && el.ly >= 2) ? 3.6 : 3.2;
+    };
+    if (chunkRec.isMacro) {
+      for (const el of compactWays) {
+        if (!el || !el.hw || !Array.isArray(el.g) || el.g.length < 2) continue;
+        const wLift = calcWayBridgeLift(el);
+        const rw = /_link$/.test(el.hw) ? 68 : (/motorway|trunk|primary|secondary/.test(el.hw) ? 94 : (/tertiary|residential|unclassified/.test(el.hw) ? 74 : 54));
+        const rawPts = el.g.map(([la, lo]) => this._osmProject(osm, la, lo));
+        // 紀錄全區塊所有道路與匝道線段，確保橋墩與路燈絕對不會插在任何地面道路或引道正中央！
+        for (let i = 0; i < rawPts.length - 1; i++) {
+          const seg = { id: el.id, ax: rawPts[i].x, ay: rawPts[i].y, bx: rawPts[i + 1].x, by: rawPts[i + 1].y, halfW: rw * 0.58 };
+          allRoadSegs.push(seg);
+          if (wLift > 0) allBridgeSegs.push(seg);
+        }
+        if (wLift <= 0) {
+          for (let gi = 0; gi < el.g.length; gi++) groundRoadNodes.add(rawCoordKey(el.g[gi]));
+          continue;
+        }
+        const k0 = rawCoordKey(el.g[0]), k1 = rawCoordKey(el.g[el.g.length - 1]);
+        bridgeNodeCount.set(k0, (bridgeNodeCount.get(k0) || 0) + 1);
+        bridgeNodeCount.set(k1, (bridgeNodeCount.get(k1) || 0) + 1);
+        bridgeNodeMaxLift.set(k0, Math.max(bridgeNodeMaxLift.get(k0) || 0, wLift));
+        bridgeNodeMaxLift.set(k1, Math.max(bridgeNodeMaxLift.get(k1) || 0, wLift));
+      }
+    }
+    const isPointInsideOtherBridge = (px, py, selfWayId) => {
+      for (let i = 0; i < allBridgeSegs.length; i++) {
+        const s = allBridgeSegs[i];
+        if (s.id === selfWayId) continue;
+        const abx = s.bx - s.ax, aby = s.by - s.ay;
+        const l2 = abx * abx + aby * aby;
+        if (l2 < 1) continue;
+        const t = Math.max(0, Math.min(1, ((px - s.ax) * abx + (py - s.ay) * aby) / l2));
+        const d = Math.hypot(px - (s.ax + abx * t), py - (s.ay + aby * t));
+        if (d < s.halfW + 24) return true;
+      }
+      return false;
+    };
+    const isPointOnAnyOtherRoad = (px, py, selfWayId, extraPad = 24) => {
+      for (let i = 0; i < allRoadSegs.length; i++) {
+        const s = allRoadSegs[i];
+        if (s.id === selfWayId) continue;
+        const abx = s.bx - s.ax, aby = s.by - s.ay;
+        const l2 = abx * abx + aby * aby;
+        if (l2 < 1) continue;
+        const t = Math.max(0, Math.min(1, ((px - s.ax) * abx + (py - s.ay) * aby) / l2));
+        const d = Math.hypot(px - (s.ax + abx * t), py - (s.ay + aby * t));
+        if (d < s.halfW + extraPad) return true;
+      }
+      return false;
+    };
 
     for (const el of compactWays) {
       if (!el || !Array.isArray(el.g) || el.g.length < 2) continue;
-      if (osm.seenWayIds.has(el.id)) continue;
 
       const pts = el.g.map(([la, lo]) => this._osmProject(osm, la, lo));
       if (pts.length < 2) continue;
 
-      if (el.b && pts.length >= 3 && bCount < 130) {
+      if (el.b && !chunkRec.isMacro && pts.length >= 3 && bCount < 160) {
+        if (activeIds.has(el.id) || chunkRec.wayIds.has(el.id)) continue;
         const ring = pts.slice();
         if (ring.length > 3 && Math.hypot(ring[0].x - ring[ring.length - 1].x, ring[0].y - ring[ring.length - 1].y) < 1) {
           ring.pop();
@@ -366,8 +703,11 @@ attachEngineMethods(class OsmEngineMixin {
           if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
         }
         if ((maxX - minX) < 14 || (maxY - minY) < 14) continue;
+        // 建築若覆蓋或侵占任何行車車道中心線，直接跳過不建牆，徹底杜絕「開一開路被房子擋住」！
+        if (isBuildingBlockingAnyRoad(ring, minX, maxX, minY, maxY)) continue;
 
-        osm.seenWayIds.add(el.id);
+        chunkRec.wayIds.add(el.id);
+        activeIds.add(el.id);
         const hHash = (Math.imul(el.id | 0, 2654435761) >>> 0);
         const heightChoices = [4.4, 5.8, 7.2, 8.8, 10.6, 13.4, 16.2];
         const height3d = el.hm > 0
@@ -388,13 +728,16 @@ attachEngineMethods(class OsmEngineMixin {
         }
 
         try {
+          const baseY = this.getTerrainY ? this.getTerrainY(cx, cy) : 0;
+          const skirt = 2.4; // 山坡建築地基深埋 2.4m，確保陽明山／清境／九份斜坡建築絕不懸空！
           const shape = new THREE.Shape();
           shape.moveTo(to3DX(ring[0].x), -to3DZ(ring[0].y));
           for (let i = 1; i < ring.length; i++) shape.lineTo(to3DX(ring[i].x), -to3DZ(ring[i].y));
           shape.closePath();
 
-          const geo = new THREE.ExtrudeGeometry(shape, { depth: height3d, bevelEnabled: false });
+          const geo = new THREE.ExtrudeGeometry(shape, { depth: height3d + skirt, bevelEnabled: false });
           geo.rotateX(-Math.PI / 2);
+          geo.translate(0, baseY - skirt, 0);
           const castSh = bCount < 28;
 
           if (geo.groups && geo.groups.length > 0) {
@@ -429,18 +772,18 @@ attachEngineMethods(class OsmEngineMixin {
               const ox = to3DX(emx) + enx * 0.45;
               const oz = to3DZ(emy) + eny * 0.45;
 
-              // 1F 帆布遮雨棚（呼應成都路 10 巷真實店家雨棚）
+              // 1F 帆布遮雨棚（貼合建築所在真實地形海拔）
               if ((hHash & 3) !== 0) {
                 const awnGeo = new THREE.BoxGeometry(shopW, 0.12, 1.05);
                 awnGeo.rotateX(0.32);
                 awnGeo.rotateY(eAng);
-                awnGeo.translate(ox + enx * 0.12, 2.25, oz + eny * 0.12);
+                awnGeo.translate(ox + enx * 0.12, baseY + 2.25, oz + eny * 0.12);
                 this._pushGeoToBucket(awningBucket, awnGeo, 0, -1, true);
               }
               // 1F 橫式店面招牌底板與鐵框
               const fasciaGeo = new THREE.BoxGeometry(shopW * 0.96, 0.62, 0.22);
               fasciaGeo.rotateY(eAng);
-              fasciaGeo.translate(to3DX(emx) + enx * 0.14, 2.86, to3DZ(emy) + eny * 0.14);
+              fasciaGeo.translate(to3DX(emx) + enx * 0.14, baseY + 2.86, to3DZ(emy) + eny * 0.14);
               this._pushGeoToBucket(shopTrimBucket, fasciaGeo, 0, -1, true);
 
               // 店門口綠意植栽箱（點綴街景層次＋實體圓形碰撞，禁止穿過植栽）
@@ -448,18 +791,18 @@ attachEngineMethods(class OsmEngineMixin {
                 const px = ox + enx * 0.35, pz = oz + eny * 0.35;
                 const potGeo = new THREE.BoxGeometry(0.9, 0.48, 0.52);
                 potGeo.rotateY(eAng);
-                potGeo.translate(px, 0.24, pz);
+                potGeo.translate(px, baseY + 0.24, pz);
                 this._pushGeoToBucket(shopTrimBucket, potGeo, 0, -1, true);
                 const bushGeo = new THREE.DodecahedronGeometry(0.46, 0);
                 bushGeo.scale(1.2, 0.9, 0.9);
-                bushGeo.translate(px, 0.72, pz);
+                bushGeo.translate(px, baseY + 0.72, pz);
                 this._pushGeoToBucket(foliageBucket, bushGeo, 0, -1, true);
                 chunkRec.colliders.push({ type: 'circle', x: px / SCALE, y: pz / SCALE, r: 9, tag: 'planter' });
               }
             }
           }
 
-          // 台灣屋頂立體剪影：頂樓樓梯機電間＋經典不鏽鋼圓柱水塔（批次合併，消除千篇一律平頂盒感）
+          // 台灣屋頂立體剪影：頂樓樓梯機電間＋經典不鏽鋼圓柱水塔（貼合建築真實高度）
           const bw3 = (maxX - minX) * SCALE, bd3 = (maxY - minY) * SCALE;
           if (bw3 >= 3.2 && bd3 >= 3.2 && bCount < 70) {
             const rcx = to3DX(cx), rcz = to3DZ(cy);
@@ -467,17 +810,17 @@ attachEngineMethods(class OsmEngineMixin {
               const pentW = Math.min(bw3 * 0.38, 3.6), pentD = Math.min(bd3 * 0.38, 3.4);
               const pentH = 1.15 + ((hHash >>> 5) % 3) * 0.38;
               const pentGeo = new THREE.BoxGeometry(pentW, pentH, pentD);
-              pentGeo.translate(rcx, height3d + pentH * 0.5, rcz);
+              pentGeo.translate(rcx, baseY + height3d + pentH * 0.5, rcz);
               this._pushGeoToBucket(roofNoShadowBucket, pentGeo, 0, -1, true);
             }
             if ((hHash % 3) === 0 && wallIdx !== 0) {
               const tankGeo = new THREE.CylinderGeometry(0.48, 0.48, 1.25, 10);
-              tankGeo.translate(rcx + Math.min(1.1, bw3 * 0.2), height3d + 0.62, rcz - Math.min(1.0, bd3 * 0.2));
+              tankGeo.translate(rcx + Math.min(1.1, bw3 * 0.2), baseY + height3d + 0.62, rcz - Math.min(1.0, bd3 * 0.2));
               this._pushGeoToBucket(steelBucket, tankGeo, 0, -1, true);
             }
           }
 
-          const bObj = { id: el.id, pts: ring, minX, maxX, minY, maxY, cx, cy, height: height3d, name };
+          const bObj = { id: el.id, pts: ring, minX, maxX, minY, maxY, cx, cy, height: height3d, baseY, name };
           chunkRec.buildings.push(bObj);
           chunkRec.colliders.push({ type: 'poly', pts: ring, minX, maxX, minY, maxY, height: height3d, tag: 'building' });
 
@@ -489,60 +832,288 @@ attachEngineMethods(class OsmEngineMixin {
               new THREE.BoxGeometry(0.9, 3.0, 0.25),
               new THREE.MeshStandardMaterial({ map: sTex, emissiveMap: sTex, emissive: 0xffffff, emissiveIntensity: 1.55 })
             );
-            sMesh.position.set(to3DX(ring[0].x), Math.min(height3d - 0.5, 3.8), to3DZ(ring[0].y));
+            sMesh.position.set(to3DX(ring[0].x), baseY + Math.min(height3d - 0.5, 3.8), to3DZ(ring[0].y));
             chunkGroup.add(sMesh);
           }
           bCount++;
         } catch (e) {}
-      } else if (el.hw) {
+      } else if (el.hw && chunkRec.isMacro) {
         const hw = el.hw;
-        if (/footway|steps|path|cycleway|service/.test(hw) && chunkRec.roads.length > 55) continue;
-        osm.seenWayIds.add(el.id);
-        const roadW = /primary|trunk|secondary/.test(hw) ? 112 : (/tertiary|residential|unclassified/.test(hw) ? 78 : 54);
+        const isLink = /_link$/.test(hw);
+        const roadW = isLink ? 68 : (/motorway|trunk|primary|secondary/.test(hw) ? 94 : (/tertiary|residential|unclassified/.test(hw) ? 74 : 54));
         const name = el.nm || '';
-        chunkRec.roads.push({ pts, width: roadW, highway: hw, name });
+        const bridgeLift = calcWayBridgeLift(el);
+        const isBridge = bridgeLift > 0;
+
+        // 細分長路段（<= 22m），並依「共用節點高程圖」計算起終點精準目標高度：
+        // - 端點接回地面道路：平滑緩降至 0m 貼合地面路口
+        // - 端點連接另一段橋樑：兩段橋在共用節點嚴格對齊同一高度（如 3.2m 平滑銜接 3.6m），絕不出現空中斷層！
+        // - 端點落在區塊邊緣外部：維持 bridgeLift 與相鄰區塊無縫對接
+        const subPts = subdividePolyline(pts, 308);
+        const cumDist = [0];
+        for (let i = 0; i < subPts.length - 1; i++) {
+          cumDist.push(cumDist[i] + Math.hypot(subPts[i + 1].x - subPts[i].x, subPts[i + 1].y - subPts[i].y));
+        }
+        const totalBridgeLen = cumDist[cumDist.length - 1];
+        const resolveEndLift = (rawEndPair, projPt) => {
+          if (!isBridge) return 0;
+          const k = rawCoordKey(rawEndPair);
+          if (groundRoadNodes.has(k)) return 0; // 接回地面道路 → 平滑緩降落地！
+          if ((bridgeNodeCount.get(k) || 0) >= 2) return bridgeNodeMaxLift.get(k) || bridgeLift; // 接續另一段橋樑 → 嚴格對齊共用高度！
+          // 若端點延伸至本區塊邊界外（跨區塊連續高架橋），保持橋面高度與鄰區完美對接
+          const nearBorder = Math.abs(projPt.x - chunkRec.cx * ownerGridPx) > ownerGridPx * 0.44 ||
+                             Math.abs(projPt.y - chunkRec.cy * ownerGridPx) > ownerGridPx * 0.44;
+          return nearBorder ? bridgeLift : 0;
+        };
+        const startLift = resolveEndLift(el.g[0], subPts[0]);
+        const endLift = resolveEndLift(el.g[el.g.length - 1], subPts[subPts.length - 1]);
+        const rampDist = Math.min(totalBridgeLen * 0.42, 460);
+        const liftAt = (idx) => {
+          if (!isBridge) return 0;
+          const dS = cumDist[idx];
+          const dE = totalBridgeLen - dS;
+          let h = bridgeLift;
+          if (Math.abs(startLift - bridgeLift) > 0.01 && rampDist > 1 && dS < rampDist) {
+            const t = Math.max(0, Math.min(1, dS / rampDist));
+            const sm = t * t * (3 - 2 * t);
+            h = startLift + (bridgeLift - startLift) * sm;
+          }
+          if (Math.abs(endLift - bridgeLift) > 0.01 && rampDist > 1 && dE < rampDist) {
+            const t = Math.max(0, Math.min(1, dE / rampDist));
+            const sm = t * t * (3 - 2 * t);
+            const hEnd = endLift + (bridgeLift - endLift) * sm;
+            // 若前後兩端都在過渡區，取線性加權平滑混合
+            h = (dS < rampDist) ? ((h * dE + hEnd * dS) / Math.max(1, dS + dE)) : hEnd;
+          }
+          return h;
+        };
 
         const rw3 = to3DX(roadW);
-        for (let i = 0; i < pts.length - 1; i++) {
-          const a = pts[i], b = pts[i + 1];
+        const ownedRoadPts = [];
+        for (let i = 0; i < subPts.length - 1; i++) {
+          const a = subPts[i], b = subPts[i + 1];
           const dx = b.x - a.x, dy = b.y - a.y;
           const len = Math.hypot(dx, dy);
-          if (len < 10) continue;
-          const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-          const segLen3 = len * SCALE + rw3 * 0.36;
+          if (len < 8) continue;
+          const mx = (a.x + b.x) * 0.5, my = (a.y + b.y) * 0.5;
+          // 嚴格依中點歸屬至對應的 1.08km 公路區塊：相鄰區塊邊界 100% 精準對接，絕不重疊、絕不斷裂、卸載後方區塊絕不刪掉前方公路！
+          const segCx = Math.round(mx / ownerGridPx);
+          const segCy = Math.round(my / ownerGridPx);
+          if (segCx !== chunkRec.cx || segCy !== chunkRec.cy) continue;
+
+          if (ownedRoadPts.length === 0) ownedRoadPts.push(a);
+          ownedRoadPts.push(b);
+
+          const segLen3 = len * SCALE + rw3 * 0.38;
           const ang = Math.atan2(dx, dy);
 
-          // 依道路等級與路段微幅分層 Y 高度，徹底消除十字路口重疊道路與雙黃線的 Z-Fighting 閃爍！
-          const yLayer = (roadW >= 100 ? 0.012 : (roadW >= 72 ? 0.006 : 0.0)) + ((Math.abs(el.id) + i) % 7) * 0.0012;
-          const segGeo = new THREE.BoxGeometry(rw3, 0.04, segLen3);
+          const liftA = liftAt(i), liftB = liftAt(i + 1);
+          const yA = (this.getTerrainY ? this.getTerrainY(a.x, a.y) : 0) + liftA;
+          const yB = (this.getTerrainY ? this.getTerrainY(b.x, b.y) : 0) + liftB;
+          const midY = (yA + yB) * 0.5;
+          const slopePitch = Math.atan2(yA - yB, Math.max(0.5, len * SCALE));
+
+          const yLayer = (roadW >= 100 ? 0.016 : (roadW >= 72 ? 0.008 : 0.0)) + ((Math.abs(el.id) + i) % 7) * 0.0012;
+          // 加厚 0.18m 柏油路基（上表面齊平 midY + 0.05），確保陡坡路面側邊絕不浮空、地形絕不穿出路面！
+          const slabH = isBridge ? 0.28 : 0.18;
+          const segGeo = new THREE.BoxGeometry(rw3, slabH, segLen3);
+          segGeo.rotateX(slopePitch);
           segGeo.rotateY(ang);
-          segGeo.translate(to3DX(mx), 0.022 + yLayer, to3DZ(my));
+          segGeo.translate(to3DX(mx), midY + 0.05 - slabH * 0.5 + yLayer, to3DZ(my));
           this._pushGeoToBucket(asphaltBucket, segGeo, 0, -1, true);
 
-          if (roadW >= 72 && len > 36) {
-            const ylGeo = new THREE.BoxGeometry(0.16, 0.014, Math.max(1, len * SCALE * 0.72));
+          if (roadW >= 72 && len > 28) {
+            const ylGeo = new THREE.BoxGeometry(0.16, 0.018, Math.max(1, len * SCALE * 0.78));
+            ylGeo.rotateX(slopePitch);
             ylGeo.rotateY(ang);
-            ylGeo.translate(to3DX(mx), 0.056 + yLayer * 0.5, to3DZ(my));
+            ylGeo.translate(to3DX(mx), midY + 0.062 + yLayer * 0.5, to3DZ(my));
             this._pushGeoToBucket(yellowBucket, ylGeo, 0, -1, true);
           }
 
-          if (roadW >= 72 && lampCount < 2 && len > 55) {
+          // 跨河大橋／高架橋：僅在橋面確實離地（midLift >= 0.85）且該側外側未與相鄰橋面重疊時，
+          // 才繪製水泥護欄並「同步註冊實體 3D 護欄碰撞體 (bridgeRails)」，100% 杜絕車輛卡進或穿過護欄破圖！
+          if (isBridge) {
+            const midLift = (liftA + liftB) * 0.5;
+            const railOff = rw3 * 0.48;
+            const nx3 = Math.cos(ang), nz3 = -Math.sin(ang);
+            const railOffPx = roadW * 0.48;
+            const nxPx = Math.cos(ang), nyPx = -Math.sin(ang);
+            if (midLift >= 0.85) {
+              for (const side of [-1, 1]) {
+                const rmx = mx + nxPx * railOffPx * side;
+                const rmy = my + nyPx * railOffPx * side;
+                // 若該側緊鄰平行橋面或匝道，省略內側夾牆避免護欄插在雙線道正中央！
+                if (isPointInsideOtherBridge(rmx, rmy, el.id)) continue;
+
+                const railGeo = new THREE.BoxGeometry(0.24, 0.72, segLen3);
+                railGeo.rotateX(slopePitch);
+                railGeo.rotateY(ang);
+                railGeo.translate(to3DX(mx) + nx3 * railOff * side, midY + 0.38, to3DZ(my) + nz3 * railOff * side);
+                this._pushGeoToBucket(bridgeBucket, railGeo, 0, -1, true);
+
+                // 同步建立 1:1 實體護欄碰撞線段（含高度範圍，只攔截橋上車輛、完全不影響橋下道路！）
+                const rx1 = a.x + nxPx * railOffPx * side;
+                const ry1 = a.y + nyPx * railOffPx * side;
+                const rx2 = b.x + nxPx * railOffPx * side;
+                const ry2 = b.y + nyPx * railOffPx * side;
+                chunkRec.bridgeRails.push({
+                  x1: rx1, y1: ry1, x2: rx2, y2: ry2,
+                  yMid: midY,
+                  minX: Math.min(rx1, rx2) - 42, maxX: Math.max(rx1, rx2) + 42,
+                  minY: Math.min(ry1, ry2) - 42, maxY: Math.max(ry1, ry2) + 42
+                });
+              }
+            }
+            if (i % 2 === 0 && midLift >= 1.1) {
+              // 橋墩嚴格避開任何地面道路、路口與上下橋匝道（像真實土木工程一樣跨過車道，絕不插在柏油路中間擋車！）
+              const pierH = midLift + 3.6;
+              let placedPier = false;
+              for (const side of [-1, 1]) {
+                const pmx = mx + nxPx * (railOffPx + 6) * side;
+                const pmy = my + nyPx * (railOffPx + 6) * side;
+                if (isPointOnAnyOtherRoad(pmx, pmy, el.id, 26)) continue;
+                const pierGeo = new THREE.CylinderGeometry(0.36, 0.46, pierH, 8);
+                pierGeo.translate(to3DX(mx) + nx3 * (railOff + 0.25) * side, midY - pierH * 0.5, to3DZ(my) + nz3 * (railOff + 0.25) * side);
+                this._pushGeoToBucket(bridgeBucket, pierGeo, 0, -1, true);
+                placedPier = true;
+              }
+              if (!placedPier && !isPointOnAnyOtherRoad(mx, my, el.id, 26)) {
+                const centerPier = new THREE.CylinderGeometry(0.44, 0.54, pierH, 8);
+                centerPier.translate(to3DX(mx), midY - pierH * 0.5, to3DZ(my));
+                this._pushGeoToBucket(bridgeBucket, centerPier, 0, -1, true);
+              }
+            }
+            const pad = roadW * 0.62;
+            chunkRec.bridges.push({
+              x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+              y1_3d: yA + 0.05, y2_3d: yB + 0.05,
+              halfW: roadW * 0.56,
+              minX: Math.min(a.x, b.x) - pad, maxX: Math.max(a.x, b.x) + pad,
+              minY: Math.min(a.y, b.y) - pad, maxY: Math.max(a.y, b.y) + pad
+            });
+          }
+
+          if (roadW >= 72 && lampCount < 10 && len > 45 && (i % 4 === 0)) {
             const nx = -dy / len, ny = dx / len;
             const lx = mx + nx * (roadW * 0.56), ly = my + ny * (roadW * 0.56);
-            const poleGeo = new THREE.CylinderGeometry(0.08, 0.12, 4.6, 8);
-            poleGeo.translate(to3DX(lx), 2.3, to3DZ(ly));
-            this._pushGeoToBucket(poleBucket, poleGeo, 0, -1, true);
-            const bulbGeo = new THREE.SphereGeometry(0.28, 8, 8);
-            bulbGeo.translate(to3DX(lx), 4.65, to3DZ(ly));
-            this._pushGeoToBucket(bulbBucket, bulbGeo, 0, -1, true);
-            // 路燈燈桿實體碰撞體（禁止車輛與人物穿過燈柱）
-            chunkRec.colliders.push({ type: 'circle', x: lx, y: ly, r: 5, tag: 'pole' });
-            // 不新增 PointLight 動態光源（保留自發光燈泡，消除 16+ 盞 PointLight 拖垮 PBR 片段著色器！）
-            lampCount++;
+            // 路燈同樣嚴格避開任何交會道路與匝道車道，絕不插在路中央擋車！
+            if (!isPointOnAnyOtherRoad(lx, ly, el.id, 16)) {
+              const ly3 = (this.getTerrainY ? this.getTerrainY(lx, ly) : 0) + (liftA + liftB) * 0.5;
+              const poleGeo = new THREE.CylinderGeometry(0.08, 0.12, 4.6, 8);
+              poleGeo.translate(to3DX(lx), ly3 + 2.3, to3DZ(ly));
+              this._pushGeoToBucket(poleBucket, poleGeo, 0, -1, true);
+              const bulbGeo = new THREE.SphereGeometry(0.28, 8, 8);
+              bulbGeo.translate(to3DX(lx), ly3 + 4.65, to3DZ(ly));
+              this._pushGeoToBucket(bulbBucket, bulbGeo, 0, -1, true);
+              chunkRec.colliders.push({ type: 'circle', x: lx, y: ly, r: 5, tag: 'pole' });
+              lampCount++;
+            }
           }
 
           chunkRec.roadSpots.push({ x: mx, y: my, heading: ang, w: roadW, name });
         }
+        if (ownedRoadPts.length >= 2) {
+          let rMinX = Infinity, rMaxX = -Infinity, rMinY = Infinity, rMaxY = -Infinity;
+          for (const rp of ownedRoadPts) {
+            if (rp.x < rMinX) rMinX = rp.x; if (rp.x > rMaxX) rMaxX = rp.x;
+            if (rp.y < rMinY) rMinY = rp.y; if (rp.y > rMaxY) rMaxY = rp.y;
+          }
+          chunkRec.roads.push({ pts: ownedRoadPts, width: roadW, highway: hw, name, isBridge, minX: rMinX, maxX: rMaxX, minY: rMinY, maxY: rMaxY });
+        }
+      } else if (el.wt && chunkRec.isMacro) {
+        // 台灣真實河川／湖泊／水庫渲染＋水域防駛入碰撞區（依中點歸屬至 1.08km 骨幹區塊，跨區完全連貫！）
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const p of pts) {
+          if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+          if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+        }
+        const isClosed = pts.length >= 4 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < 30;
+        const wcx = (minX + maxX) * 0.5, wcy = (minY + maxY) * 0.5;
+        const wy = (this.getTerrainY ? this.getTerrainY(wcx, wcy) : 0) + 0.02;
+        if (isClosed && pts.length >= 4) {
+          if (activeIds.has(el.id) || chunkRec.wayIds.has(el.id)) continue;
+          chunkRec.wayIds.add(el.id);
+          activeIds.add(el.id);
+          try {
+            const shape = new THREE.Shape();
+            shape.moveTo(to3DX(pts[0].x), -to3DZ(pts[0].y));
+            for (let i = 1; i < pts.length; i++) shape.lineTo(to3DX(pts[i].x), -to3DZ(pts[i].y));
+            shape.closePath();
+            const wGeo = new THREE.ShapeGeometry(shape);
+            wGeo.rotateX(-Math.PI / 2);
+            wGeo.translate(0, wy, 0);
+            this._pushGeoToBucket(waterBucket, wGeo, 0, -1, true);
+            chunkRec.waters.push({ kind: 'poly', pts, minX, maxX, minY, maxY });
+          } catch (e) {}
+        } else {
+          // 台灣大型河流（淡水河／基隆河／濁水溪）若無河岸多邊形時給予真實寬度（約 30m 寬河面），不再是一條 6m 小水溝！
+          const riverW = (el.wt === 'river' || el.wt === 'riverbank') ? 420 : (el.wt === 'canal' ? 110 : 52);
+          const rw3 = to3DX(riverW);
+          const subRiver = subdividePolyline(pts, 420);
+          const ownedRiverPts = [];
+          for (let i = 0; i < subRiver.length - 1; i++) {
+            const a = subRiver[i], b = subRiver[i + 1];
+            const dx = b.x - a.x, dy = b.y - a.y;
+            const len = Math.hypot(dx, dy);
+            if (len < 12) continue;
+            const mx = (a.x + b.x) * 0.5, my = (a.y + b.y) * 0.5;
+            if (Math.round(mx / ownerGridPx) !== chunkRec.cx || Math.round(my / ownerGridPx) !== chunkRec.cy) continue;
+            if (ownedRiverPts.length === 0) ownedRiverPts.push(a);
+            ownedRiverPts.push(b);
+            const ang = Math.atan2(dx, dy);
+            const wySeg = (this.getTerrainY ? this.getTerrainY(mx, my) : 0) + 0.02;
+            const segGeo = new THREE.BoxGeometry(rw3, 0.06, len * SCALE + rw3 * 0.35);
+            segGeo.rotateY(ang);
+            segGeo.translate(to3DX(mx), wySeg, to3DZ(my));
+            this._pushGeoToBucket(waterBucket, segGeo, 0, -1, true);
+          }
+          if (ownedRiverPts.length >= 2) {
+            const halfW = riverW * 0.45;
+            let rMinX = Infinity, rMaxX = -Infinity, rMinY = Infinity, rMaxY = -Infinity;
+            for (const rp of ownedRiverPts) {
+              if (rp.x < rMinX) rMinX = rp.x; if (rp.x > rMaxX) rMaxX = rp.x;
+              if (rp.y < rMinY) rMinY = rp.y; if (rp.y > rMaxY) rMaxY = rp.y;
+            }
+            chunkRec.waters.push({ kind: 'line', pts: ownedRiverPts, halfW, minX: rMinX - halfW, maxX: rMaxX + halfW, minY: rMinY - halfW, maxY: rMaxY + halfW });
+          }
+        }
+      } else if (el.lu && !chunkRec.isMacro && pts.length >= 4) {
+        if (activeIds.has(el.id) || chunkRec.wayIds.has(el.id)) continue;
+        chunkRec.wayIds.add(el.id);
+        activeIds.add(el.id);
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const p of pts) {
+          if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+          if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+        }
+        const lcx = (minX + maxX) * 0.5, lcy = (minY + maxY) * 0.5;
+        const ly = (this.getTerrainY ? this.getTerrainY(lcx, lcy) : 0) + 0.014;
+        try {
+          const shape = new THREE.Shape();
+          shape.moveTo(to3DX(pts[0].x), -to3DZ(pts[0].y));
+          for (let i = 1; i < pts.length; i++) shape.lineTo(to3DX(pts[i].x), -to3DZ(pts[i].y));
+          shape.closePath();
+          const lGeo = new THREE.ShapeGeometry(shape);
+          lGeo.rotateX(-Math.PI / 2);
+          lGeo.translate(0, ly, 0);
+          const targetBucket = el.lu === 'farm' ? farmBucket : (el.lu === 'forest' ? forestBucket : (el.lu === 'sand' ? sandBucket : parkBucket));
+          this._pushGeoToBucket(targetBucket, lGeo, 0, -1, true);
+          // 森林與公園自動點綴輕量批次樹木（零額外 Draw Call）
+          if ((el.lu === 'forest' || el.lu === 'park') && (maxX - minX) > 45 && (maxY - minY) > 45) {
+            for (let t = 0; t < 4; t++) {
+              const tx = minX + ((el.id * (t + 3) * 37) % Math.max(10, Math.floor(maxX - minX)));
+              const ty = minY + ((el.id * (t + 7) * 53) % Math.max(10, Math.floor(maxY - minY)));
+              if (!this._pointInPolygon(tx, ty, pts)) continue;
+              const ty3 = this.getTerrainY ? this.getTerrainY(tx, ty) : 0;
+              const trunk = new THREE.CylinderGeometry(0.16, 0.22, 1.8, 6);
+              trunk.translate(to3DX(tx), ty3 + 0.9, to3DZ(ty));
+              this._pushGeoToBucket(shopTrimBucket, trunk, 0, -1, true);
+              const crown = new THREE.ConeGeometry(1.15, 2.8, 7);
+              crown.translate(to3DX(tx), ty3 + 2.8, to3DZ(ty));
+              this._pushGeoToBucket(foliageBucket, crown, 0, -1, true);
+            }
+          }
+        } catch (e) {}
       }
     }
 
@@ -567,6 +1138,12 @@ attachEngineMethods(class OsmEngineMixin {
     addMerged(shopTrimBucket, shopTrimMat, false, true);
     addMerged(steelBucket, steelMat, false, false);
     addMerged(foliageBucket, foliageMat, false, true);
+    addMerged(bridgeBucket, bridgeConcreteMat, false, true);
+    addMerged(waterBucket, waterMat, false, true);
+    addMerged(parkBucket, parkMat, false, true);
+    addMerged(farmBucket, farmMat, false, true);
+    addMerged(forestBucket, forestMat, false, true);
+    addMerged(sandBucket, sandMat, false, true);
     addMerged(asphaltBucket, asphaltMat, false, true);
     addMerged(yellowBucket, yellowMat, false, false);
     addMerged(poleBucket, poleMat, false, false);
@@ -582,18 +1159,31 @@ attachEngineMethods(class OsmEngineMixin {
     osm.buildings = [];
     osm.roads = [];
     osm.roadSpots = [];
+    osm.bridges = [];
+    osm.bridgeRails = [];
+    osm.waters = [];
+    osm.activeBuildingIds = new Set();
     this.worldColliders = [];
     this.windowMats = this._getSharedOSMWallMats().slice();
     this.streetLampLights = [];
 
-    for (const ch of osm.chunks.values()) {
-      if (ch.status !== 'ready') continue;
+    const ingestChunk = (ch) => {
+      if (ch.status !== 'ready') return;
+      if (ch.wayIds) { for (const wid of ch.wayIds) osm.activeBuildingIds.add(wid); }
       for (const b of ch.buildings) osm.buildings.push(b);
       for (const r of ch.roads) osm.roads.push(r);
       for (const sp of ch.roadSpots) osm.roadSpots.push(sp);
       for (const c of ch.colliders) this.worldColliders.push(c);
       for (const l of ch.lights) this.streetLampLights.push(l);
+      if (ch.bridges) for (const br of ch.bridges) osm.bridges.push(br);
+      if (ch.bridgeRails) for (const rl of ch.bridgeRails) osm.bridgeRails.push(rl);
+      if (ch.waters) for (const wt of ch.waters) osm.waters.push(wt);
+    };
+
+    if (osm.macroChunks) {
+      for (const mc of osm.macroChunks.values()) ingestChunk(mc);
     }
+    for (const ch of osm.chunks.values()) ingestChunk(ch);
 
     // 新 OSM 區塊建築載入後，即時將可能重疊的玩家、車輛、NPC 與三角錐安全推出建築外（絕不穿牆或卡在屋內）
     if (this.mode === 'town') {
@@ -694,7 +1284,18 @@ attachEngineMethods(class OsmEngineMixin {
     if (!osm || osm.initialPlaced) return;
     osm.initialPlaced = true;
 
-    const spots = osm.roadSpots.slice().sort((a, b) => (Math.hypot(a.x, a.y) - a.w * 2) - (Math.hypot(b.x, b.y) - b.w * 2));
+    // 嚴格過濾出「非深水、非橋下」的安全乾燥道路點，杜絕車輛或玩家生成在淡水河水裡頂到台北橋底！
+    const isSafeGroundSpot = (sp) => {
+      if (!sp) return false;
+      const tY = this.getTerrainY ? this.getTerrainY(sp.x, sp.y) : 0;
+      if (this.isInDeepWater && this.isInDeepWater(sp.x, sp.y, tY)) return false;
+      const bY = this.getBridgeY ? this.getBridgeY(sp.x, sp.y, null) : null;
+      if (bY !== null && bY > tY + 0.9) return false;
+      return true;
+    };
+    const safeSpots = osm.roadSpots.filter(isSafeGroundSpot);
+    const poolBase = safeSpots.length > 0 ? safeSpots : osm.roadSpots;
+    const spots = poolBase.slice().sort((a, b) => (Math.hypot(a.x, a.y) - a.w * 2) - (Math.hypot(b.x, b.y) - b.w * 2));
     const centerSpot = spots[0] || { x: 0, y: 0, heading: 0 };
     const pRes = this.resolveCircleStatic(centerSpot.x, centerSpot.y, this.player.radius);
     this.player.x = pRes.x;
@@ -750,6 +1351,16 @@ attachEngineMethods(class OsmEngineMixin {
     }
     this._spawnConesAt(cones);
 
+    // 在街頭與玩家附近配置 5 組可撿取武器（經靜態碰撞避開路燈桿、植栽箱與牆面，絕不卡進路燈裡！）
+    const weaponSpawns = ['pistol', 'smg', 'shotgun', 'pistol', 'smg'];
+    for (let wi = 0; wi < weaponSpawns.length; wi++) {
+      const rawSp = wi === 0
+        ? { x: this.player.x + 68, y: this.player.y + 42 }
+        : (spots[Math.min(spots.length - 1, Math.floor((wi + 1) * Math.max(2, spots.length / 7)))] || { x: centerSpot.x + 120 * wi, y: centerSpot.y - 60 });
+      const wSafe = this.resolveCircleStatic(rawSp.x, rawSp.y, 18);
+      this.spawnWeaponPickup(weaponSpawns[wi], wSafe.x, wSafe.y);
+    }
+
     this.npcs.forEach((npc, idx) => {
       const r = npc.radius || 16;
       const roadPatrol = this._buildRoadPatrol(centerSpot.x, centerSpot.y, idx, r);
@@ -769,8 +1380,18 @@ attachEngineMethods(class OsmEngineMixin {
       }
       npc.stuckTimer = 0;
       npc.avoidDir = (idx % 2 === 0) ? 1 : -1;
-      if (npc.mesh) npc.mesh.position.set(to3DX(npc.x), 0, to3DZ(npc.y));
+      const nGy = this.getTerrainY ? this.getTerrainY(npc.x, npc.y) : 0;
+      npc.y3d = nGy;
+      if (npc.mesh) npc.mesh.position.set(to3DX(npc.x), nGy, to3DZ(npc.y));
     });
+    if (typeof this.updateTerrainMesh === 'function') this.updateTerrainMesh(true);
+    const pGy = this.getTerrainY ? this.getTerrainY(this.player.x, this.player.y) : 0;
+    this.player.y3d = pGy;
+    this.player.group.position.set(to3DX(this.player.x), pGy, to3DZ(this.player.y));
+    this.camLookAt.set(to3DX(this.player.x), pGy + 1.5, to3DZ(this.player.y));
+    for (const v of this.vehicles) {
+      v.y3d = this.getTerrainY ? this.getTerrainY(v.x, v.y) : 0;
+    }
   }
 
   // 每幀執行：依玩家即時位置無縫串流鄰近 OSM 街區、卸載遠方區塊並回收路人與車流
@@ -778,8 +1399,11 @@ attachEngineMethods(class OsmEngineMixin {
     const osm = this.osmMapData;
     if (!osm) return;
 
-    // 無限延展台北人行道地面（每 10 單位無縫跟隨玩家，永不掉出地圖！）
-    if (this.osmGround) {
+    // 動態原點重定位（Floating Origin）＋即時細分 DEM 海拔地形網格更新（全台灣 400km 無縫連通零抖動！）
+    if (typeof this.rebaseFloatingOriginIfNeeded === 'function') this.rebaseFloatingOriginIfNeeded();
+    if (typeof this.updateTerrainMesh === 'function') {
+      this.updateTerrainMesh(false);
+    } else if (this.osmGround) {
       const gx = Math.floor(to3DX(this.player.x) / 10) * 10;
       const gz = Math.floor(to3DZ(this.player.y) / 10) * 10;
       this.osmGround.position.set(gx, 0, gz);
@@ -790,8 +1414,10 @@ attachEngineMethods(class OsmEngineMixin {
       osm.checkTimer = 0.35;
       const pcx = Math.round(this.player.x / osm.chunkPx);
       const pcy = Math.round(this.player.y / osm.chunkPx);
+      const pmx = Math.round(this.player.x / osm.macroPx);
+      const pmy = Math.round(this.player.y / osm.macroPx);
 
-      // 1. 卸載距離超過 2 格的遠方區塊，且僅在玩家當前所在區塊啟用建築陰影以最大化 FPS
+      // 1. 卸載距離過遠的建築區 (>2格 = 1.8km 外) 與公路骨幹區 (>2格 = 5.4km 外)，絕不誤刪車底公路！
       let unloaded = false;
       for (const [key, ch] of osm.chunks.entries()) {
         const cDist = Math.max(Math.abs(ch.cx - pcx), Math.abs(ch.cy - pcy));
@@ -810,42 +1436,77 @@ attachEngineMethods(class OsmEngineMixin {
           }
         }
       }
+      if (osm.macroChunks) {
+        for (const [key, mc] of osm.macroChunks.entries()) {
+          const mDist = Math.max(Math.abs(mc.cx - pmx), Math.abs(mc.cy - pmy));
+          if (mDist > 2 && mc.status !== 'loading') {
+            if (mc.group) {
+              this.worldGroup.remove(mc.group);
+              this.disposeObject3D(mc.group);
+            }
+            osm.macroChunks.delete(key);
+            unloaded = true;
+          }
+        }
+      }
       if (unloaded) {
         this._rebuildOSMIndexes();
         this._updateOsmStreamPill();
       }
 
-      // 2. 雙通道並發＋依車速前瞻預測，極速預載玩家前方 3×3 鄰近街區！
+      // 2. 優先預載「行車前方 1.08km 連續公路・橋樑・河川骨幹」，再補齊周邊 360m 建築群（錯峰節流不觸發 429 限流！）
       const now = performance.now();
-      if (osm.inFlightCount < osm.maxConcurrent && now - osm.lastFetchAt > 180) {
+      if (osm.inFlightCount < 1 && now - osm.lastFetchAt > 420) {
         const veh = this.player.inVehicle;
-        const predVx = veh ? veh.vx : Math.sin(this.player.facing) * 200;
-        const predVy = veh ? veh.vy : Math.cos(this.player.facing) * 200;
-        const lookAheadX = this.player.x + predVx * 2.4;
-        const lookAheadY = this.player.y + predVy * 2.4;
-        const candidates = [];
-        for (let dx = -1; dx <= 1; dx++) {
-          for (let dy = -1; dy <= 1; dy++) {
-            const cx = pcx + dx, cy = pcy + dy;
-            const key = this._osmChunkKey(cx, cy);
-            const ch = osm.chunks.get(key);
-            if (ch && ch.status === 'ready') continue;
-            if (ch && ch.status === 'loading') continue;
-            if (ch && ch.status === 'retry' && now < ch.retryAt) continue;
-            const centerX = cx * osm.chunkPx;
-            const centerY = cy * osm.chunkPx;
-            const distToPlayer = Math.hypot(centerX - this.player.x, centerY - this.player.y);
-            if ((dx === 0 && dy === 0) || distToPlayer < osm.chunkPx * 1.45) {
-              const priority = Math.hypot(centerX - lookAheadX, centerY - lookAheadY);
-              candidates.push({ cx, cy, priority });
+        const predVx = veh ? veh.vx : Math.sin(this.player.facing) * 240;
+        const predVy = veh ? veh.vy : Math.cos(this.player.facing) * 240;
+        const lookAheadX = this.player.x + predVx * 4.0;
+        const lookAheadY = this.player.y + predVy * 4.0;
+
+        // 2a. 優先檢查 3×3 連續公路骨幹（覆蓋 3.24km × 3.24km，確保車頭前方數公里公路永遠連貫！）
+        const macroCands = [];
+        if (osm.macroChunks) {
+          for (let dx = -1; dx <= 1; dx++) {
+            for (let dy = -1; dy <= 1; dy++) {
+              const mx = pmx + dx, my = pmy + dy;
+              const key = this._osmChunkKey(mx, my);
+              const mc = osm.macroChunks.get(key);
+              if (mc && (mc.status === 'ready' || mc.status === 'loading')) continue;
+              if (mc && mc.status === 'retry' && now < mc.retryAt) continue;
+              const centerX = mx * osm.macroPx, centerY = my * osm.macroPx;
+              const dist = Math.hypot(centerX - this.player.x, centerY - this.player.y);
+              if ((dx === 0 && dy === 0) || dist < osm.macroPx * 1.45) {
+                macroCands.push({ mx, my, priority: Math.hypot(centerX - lookAheadX, centerY - lookAheadY) });
+              }
             }
           }
         }
-        if (candidates.length > 0) {
-          candidates.sort((a, b) => a.priority - b.priority);
-          const slots = Math.min(osm.maxConcurrent - osm.inFlightCount, candidates.length);
-          for (let s = 0; s < slots; s++) {
-            this._fetchOSMChunk(candidates[s].cx, candidates[s].cy);
+        if (macroCands.length > 0) {
+          macroCands.sort((a, b) => a.priority - b.priority);
+          this._fetchMacroRoadChunk(macroCands[0].mx, macroCands[0].my);
+        } else {
+          // 2b. 公路骨幹都就緒後，依序無縫補齊 3×3 建築與地貌細節區塊（僅在其所屬 1.08km 公路骨幹已就緒時才建立，確保 100% 車道淨空！）
+          const bldgCands = [];
+          for (let dx = -1; dx <= 1; dx++) {
+            for (let dy = -1; dy <= 1; dy++) {
+              const cx = pcx + dx, cy = pcy + dy;
+              const parentMx = Math.round(cx / 3), parentMy = Math.round(cy / 3);
+              const parentMacro = osm.macroChunks ? osm.macroChunks.get(this._osmChunkKey(parentMx, parentMy)) : null;
+              if (!parentMacro || parentMacro.status !== 'ready') continue;
+              const key = this._osmChunkKey(cx, cy);
+              const ch = osm.chunks.get(key);
+              if (ch && (ch.status === 'ready' || ch.status === 'loading')) continue;
+              if (ch && ch.status === 'retry' && now < ch.retryAt) continue;
+              const centerX = cx * osm.chunkPx, centerY = cy * osm.chunkPx;
+              const dist = Math.hypot(centerX - this.player.x, centerY - this.player.y);
+              if ((dx === 0 && dy === 0) || dist < osm.chunkPx * 1.45) {
+                bldgCands.push({ cx, cy, priority: Math.hypot(centerX - lookAheadX, centerY - lookAheadY) });
+              }
+            }
+          }
+          if (bldgCands.length > 0) {
+            bldgCands.sort((a, b) => a.priority - b.priority);
+            this._fetchOSMChunk(bldgCands[0].cx, bldgCands[0].cy);
           }
         }
       }
@@ -857,7 +1518,12 @@ attachEngineMethods(class OsmEngineMixin {
       osm.recycleTimer = 1.6;
       const nearSpots = osm.roadSpots.filter(sp => {
         const d = Math.hypot(sp.x - this.player.x, sp.y - this.player.y);
-        return d > 420 && d < 1250;
+        if (d <= 420 || d >= 1250) return false;
+        const tY = this.getTerrainY ? this.getTerrainY(sp.x, sp.y) : 0;
+        if (this.isInDeepWater && this.isInDeepWater(sp.x, sp.y, tY)) return false;
+        const bY = this.getBridgeY ? this.getBridgeY(sp.x, sp.y, null) : null;
+        if (bY !== null && bY > tY + 0.9) return false;
+        return true;
       });
       if (nearSpots.length > 0) {
         for (const npc of this.npcs) {
@@ -906,23 +1572,42 @@ attachEngineMethods(class OsmEngineMixin {
     this.treeSlots = [];
     this.worldColliders = [];
     this.dynamicProps = [];
+    this.weaponPickups = [];
     this.policeBeacon = null;
     if (this.skyMesh) this.skyMesh.visible = true;
 
-    // 建立可跟隨玩家無限延展的西門町紅磚＋灰石拼花徒步區地面（340×340 單位，永不見邊界）
-    const sidewalkTex = TextureFactory.taipeiPaving().clone();
-    sidewalkTex.repeat.set(340 / 7, 340 / 7);
-    sidewalkTex.needsUpdate = true;
+    // 建立可跟隨玩家無限延展的 3D 高精度細分海拔地形網格（都市採台北鋪面、山區陽明山／清境自動切換翠綠草坡自然貼圖！）
+    this._osmUrbanGroundTex = TextureFactory.taipeiPaving().clone();
+    this._osmUrbanGroundTex.repeat.set(320 / 7, 320 / 7);
+    this._osmUrbanGroundTex.needsUpdate = true;
+    this._osmMountainGroundTex = TextureFactory.grass().clone();
+    this._osmMountainGroundTex.repeat.set(320 / 12, 320 / 12);
+    this._osmMountainGroundTex.needsUpdate = true;
+    const startMountain = (osm.baseElevM !== undefined && osm.baseElevM >= 40);
+    const terrainGeo = new THREE.PlaneGeometry(320, 320, 60, 60);
+    terrainGeo.rotateX(-Math.PI / 2);
     this.osmGround = new THREE.Mesh(
-      new THREE.PlaneGeometry(340, 340),
-      new THREE.MeshStandardMaterial({ map: sidewalkTex, color: 0xe6e4e0, roughness: 0.9 })
+      terrainGeo,
+      new THREE.MeshStandardMaterial({
+        map: startMountain ? this._osmMountainGroundTex : this._osmUrbanGroundTex,
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: 0.94
+      })
     );
-    this.osmGround.rotation.x = -Math.PI / 2;
+    this._osmGroundIsMountain = startMountain;
     this.osmGround.position.set(0, 0, 0);
     this.osmGround.receiveShadow = true;
     this.worldGroup.add(this.osmGround);
+    this._terrainDirty = true;
+    if (typeof this.updateTerrainMesh === 'function') this.updateTerrainMesh(true);
 
-    // 重建所有已快取的 OSM 區塊（如切換回來時）
+    // 重建所有已快取的 OSM 公路骨幹與建築區塊
+    if (osm.macroChunks) {
+      for (const mc of osm.macroChunks.values()) {
+        if (mc.group) this.worldGroup.add(mc.group);
+      }
+    }
     for (const ch of osm.chunks.values()) {
       if (ch.group) this.worldGroup.add(ch.group);
     }
@@ -941,6 +1626,7 @@ attachEngineMethods(class OsmEngineMixin {
     this.treeSlots = [];
     this.worldColliders = [];
     this.dynamicProps = [];
+    this.weaponPickups = [];
     this.policeBeacon = null;
     if (this.skyMesh) this.skyMesh.visible = false;
 
