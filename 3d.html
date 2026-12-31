@@ -21,7 +21,7 @@
   <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/libs/meshopt_decoder.js"
           onerror="this.onerror=null;this.src='https://unpkg.com/three@0.128.0/examples/js/libs/meshopt_decoder.js'"></script>
 
-  <link rel="stylesheet" href="./src/styles.css?v=20261229c">
+  <link rel="stylesheet" href="./src/styles.css?v=20261231e">
 </head>
 <body class="h-screen w-screen flex flex-col overflow-hidden bg-[#0b0f16]">
 
@@ -74,6 +74,17 @@
         <div id="techBar" class="hidden"></div>
       </div>
 
+      <!-- GTA 玩家生命值血條 -->
+      <div class="flex-1 min-w-[78px] max-w-[135px]">
+        <div class="flex justify-between items-center text-[11px] sm:text-xs font-bold mb-1">
+          <span class="text-emerald-400 flex items-center gap-1"><i class="fa-solid fa-heart"></i>生命</span>
+          <span id="hpVal" class="font-mono-tech text-emerald-300">100</span>
+        </div>
+        <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden border border-slate-700">
+          <div id="hpBar" class="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-150" style="width: 100%"></div>
+        </div>
+      </div>
+
       <!-- 外星異能能量 -->
       <div class="flex-1 min-w-[78px] max-w-[135px]">
         <div class="flex justify-between items-center text-[11px] sm:text-xs font-bold mb-1">
@@ -123,11 +134,14 @@
   <main class="relative flex-1 w-full overflow-hidden">
     <canvas id="gameCanvas"></canvas>
 
-    <!-- 3D 空間投影 2D 標籤與讀心氣泡層 -->
-    <div id="worldLabels" class="absolute inset-0 pointer-events-none overflow-hidden z-[5]"></div>
+    <!-- 3D 空間投影 2D 標籤與讀心氣泡層（位於左欄 HUD 之上且不攔截點擊，避免名牌與任務浮標被卡片遮擋） -->
+    <div id="worldLabels" class="absolute inset-0 pointer-events-none overflow-hidden z-[15]"></div>
 
     <!-- 讀心視野濾鏡層 -->
     <div id="mindOverlay" class="mind-vision-overlay absolute inset-0 opacity-0"></div>
+
+    <!-- 中彈受創紅色警示暈影層 -->
+    <div id="damageFlashOverlay" class="absolute inset-0 pointer-events-none z-[18] opacity-0 transition-opacity duration-100" style="box-shadow: inset 0 0 110px 28px rgba(220, 38, 38, 0.85); background: radial-gradient(circle, transparent 52%, rgba(185, 28, 28, 0.35) 100%);"></div>
 
     <!-- 左上浮動：目前偽裝身分與任務引導 -->
     <div class="absolute top-3 left-3 z-10 flex flex-col gap-2 pointer-events-none max-w-[270px] sm:max-w-xs">
@@ -487,17 +501,17 @@
   </div>
 
   <!-- 模組化核心架構（依相依順序載入，附版本參數避免瀏覽器快取舊版模型與物理） -->
-  <script src="./src/audio.js?v=20261229c"></script>
-  <script src="./src/data.js?v=20261229c"></script>
-  <script src="./src/textures.js?v=20261229c"></script>
-  <script src="./src/gltf-assets.js?v=20261229c"></script>
-  <script src="./src/models.js?v=20261229c"></script>
-  <script src="./src/postfx.js?v=20261229c"></script>
-  <script src="./src/engine-core.js?v=20261229c"></script>
-  <script src="./src/engine-osm.js?v=20261229c"></script>
-  <script src="./src/engine-gameplay.js?v=20261229c"></script>
-  <script src="./src/engine-physics.js?v=20261229c"></script>
-  <script src="./src/engine-ui.js?v=20261229c"></script>
-  <script src="./src/main.js?v=20261229c"></script>
+  <script src="./src/audio.js?v=20261231e"></script>
+  <script src="./src/data.js?v=20261231e"></script>
+  <script src="./src/textures.js?v=20261231e"></script>
+  <script src="./src/gltf-assets.js?v=20261231e"></script>
+  <script src="./src/models.js?v=20261231e"></script>
+  <script src="./src/postfx.js?v=20261231e"></script>
+  <script src="./src/engine-core.js?v=20261231e"></script>
+  <script src="./src/engine-osm.js?v=20261231e"></script>
+  <script src="./src/engine-gameplay.js?v=20261231e"></script>
+  <script src="./src/engine-physics.js?v=20261231e"></script>
+  <script src="./src/engine-ui.js?v=20261231e"></script>
+  <script src="./src/main.js?v=20261231e"></script>
 </body>
 </html>
