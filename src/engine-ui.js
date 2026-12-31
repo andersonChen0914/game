@@ -7,6 +7,7 @@ attachEngineMethods(class UiEngineMixin {
     let bestDist = this.mode === 'lab' ? 165 : 125;
     if (!inCar) {
       for (const n of list) {
+        if (n.ko || (n.fallTimer || 0) > 0) continue;
         const d = Math.hypot(n.x - this.player.x, n.y - this.player.y);
         if (d < bestDist) { bestDist = d; bestNpc = n; }
       }
@@ -35,22 +36,8 @@ attachEngineMethods(class UiEngineMixin {
     }
     this.nearestVehicle = bestVeh;
 
-    // 3D 選取光環定位
-    if (bestStation) {
-      this.selectRing.visible = true;
-      this.selectRing.position.set(to3DX(bestStation.x), 0.12, to3DZ(bestStation.y));
-      this.selectRing.material.color.setHex(0x5eead4);
-    } else if (bestNpc) {
-      this.selectRing.visible = true;
-      this.selectRing.position.set(to3DX(bestNpc.x), 0.12, to3DZ(bestNpc.y));
-      this.selectRing.material.color.setHex(0xfbbf24);
-    } else if (bestVeh) {
-      this.selectRing.visible = true;
-      this.selectRing.position.set(to3DX(bestVeh.x), 0.12, to3DZ(bestVeh.y));
-      this.selectRing.material.color.setHex(0x38bdf8);
-    } else {
-      this.selectRing.visible = false;
-    }
+    // 已移除人物與車輛下方地面光圈（改由頭頂／車頂標籤與底部亮燈按鈕提示互動）
+    if (this.selectRing) this.selectRing.visible = false;
 
     // 更新底部載具按鈕與異能按鈕狀態
     const vehBtn = document.getElementById('btnVehicle');
@@ -111,7 +98,15 @@ attachEngineMethods(class UiEngineMixin {
   }
 
   isNight() {
-    return this.time < 0.22 || this.time > 0.68;
+    // 與天空實際明暗同步：18:00(0.75) ~ 05:45(0.24) 為夜晚
+    return this.time < 0.24 || this.time >= 0.75;
+  }
+
+  getTimePhaseLabel() {
+    if (this.time < 0.24 || this.time >= 0.75) return { text: '夜晚', icon: 'fa-solid fa-moon text-indigo-300 text-sm' };
+    if (this.time < 0.30) return { text: '黎明', icon: 'fa-solid fa-cloud-sun text-amber-200 text-sm' };
+    if (this.time >= 0.68) return { text: '黃昏', icon: 'fa-solid fa-sun text-orange-400 text-sm' };
+    return { text: '白天', icon: 'fa-solid fa-sun text-amber-300 text-sm' };
   }
 
   // ==================== 8. 3D 渲染與 2D 世界標籤投影 ====================
@@ -150,11 +145,6 @@ attachEngineMethods(class UiEngineMixin {
 
   render(elapsed = this._lastElapsed) {
     this._lastElapsed = elapsed;
-    // 隔幀更新陰影貼圖（肉眼零差異，直接砍半陰影通道 GPU 負擔！）
-    this._shadowFrame = (this._shadowFrame || 0) + 1;
-    if (this._shadowFrame % 2 === 1) {
-      this.renderer.shadowMap.needsUpdate = true;
-    }
     if (this.fastRender) {
       this.renderer.setRenderTarget(null);
       this.renderer.render(this.scene, this.camera);
@@ -247,16 +237,36 @@ attachEngineMethods(class UiEngineMixin {
       if (this.activeQuest) {
         const qSt = this.activeQuest.steps[this.activeQuest.stepIdx];
         if (qSt && qSt.targetX !== undefined) {
-          const qPos = this.projectToScreen(to3DX(qSt.targetX), 4.2, to3DZ(qSt.targetY));
           const qDist = Math.round(Math.hypot(qSt.targetX - this.player.x, qSt.targetY - this.player.y) * SCALE);
-          if (qPos && qPos.x > -60 && qPos.x < this.viewW + 60 && qPos.y > -40 && qPos.y < this.viewH + 40) {
-            upsertTag(
-              'quest_pin',
-              'world-tag px-2.5 py-0.5 rounded-full bg-amber-500 text-slate-950 border border-yellow-200 text-[11px] font-black shadow-lg',
-              `📍 任務目標 · ${qDist}m`,
-              qPos.x, qPos.y
-            );
+          // 無論任務目標在鏡頭前方、側邊或背後，皆固定顯示 3D 浮標或螢幕邊緣方向箭頭（絕不遺失導航目標！）
+          const v = this._projVec;
+          v.set(to3DX(qSt.targetX), 4.2, to3DZ(qSt.targetY));
+          v.project(this.camera);
+          const behind = v.z > 1;
+          let sx = (v.x * 0.5 + 0.5) * this.viewW;
+          let sy = (-v.y * 0.5 + 0.5) * this.viewH;
+          if (behind) {
+            sx = this.viewW - sx;
+            sy = this.viewH - 72;
           }
+          const padX = 78, padTop = 70, padBot = 72;
+          const offscreen = behind || sx < padX || sx > this.viewW - padX || sy < padTop || sy > this.viewH - padBot;
+          const cx = Math.round(Math.max(padX, Math.min(this.viewW - padX, sx)));
+          const cy = Math.round(Math.max(padTop, Math.min(this.viewH - padBot, sy)));
+          let arrow = '📍';
+          if (offscreen) {
+            const ang = Math.atan2(sy - this.viewH * 0.5, sx - this.viewW * 0.5);
+            if (ang > -Math.PI * 0.25 && ang <= Math.PI * 0.25) arrow = '➡️';
+            else if (ang > Math.PI * 0.25 && ang <= Math.PI * 0.75) arrow = '⬇️';
+            else if (ang < -Math.PI * 0.25 && ang >= -Math.PI * 0.75) arrow = '⬆️';
+            else arrow = '⬅️';
+          }
+          upsertTag(
+            'quest_pin',
+            'world-tag px-2.5 py-0.5 rounded-full bg-amber-500 text-slate-950 border border-yellow-200 text-[11px] font-black shadow-lg',
+            `${arrow} 任務目標 · ${qDist}m`,
+            cx, cy
+          );
         }
       }
     } else {
@@ -286,8 +296,18 @@ attachEngineMethods(class UiEngineMixin {
       const dist = Math.hypot(npc.x - this.player.x, npc.y - this.player.y);
       if (dist > 560) continue;
 
-      const headPos = this.projectToScreen(to3DX(npc.x), 2.85, to3DZ(npc.y));
+      const headPos = this.projectToScreen(to3DX(npc.x), (npc.ko || (npc.fallTimer || 0) > 0) ? 1.15 : 2.85, to3DZ(npc.y));
       if (!headPos || headPos.x < -100 || headPos.x > this.viewW + 100 || headPos.y < -60 || headPos.y > this.viewH + 60) continue;
+
+      if (npc.ko) {
+        upsertTag(
+          `npc_${npc.id}`,
+          'world-tag px-2 py-0.5 rounded-md bg-rose-950/90 border border-rose-500/70 text-[11px] font-bold text-rose-200',
+          `💀 ${npc.name}（已死亡）`,
+          headPos.x, headPos.y
+        );
+        continue;
+      }
 
       const fac = FACTIONS[npc.faction] || FACTIONS.citizen;
       const isNear = this.nearestNpc && this.nearestNpc.id === npc.id;
@@ -299,12 +319,15 @@ attachEngineMethods(class UiEngineMixin {
         : (hasStoryQuest
           ? '<span class="px-1 rounded bg-amber-500 text-slate-950 font-black mr-1">❗任務</span>'
           : (this.mode === 'town' && !this.activeQuest && npc.canRandomQuest ? '<span class="text-amber-300 mr-0.5">💬</span>' : ''));
+      const hpTag = (npc.fallTimer || 0) > 0
+        ? ` <span class="text-rose-400">🩸倒地 ${Math.max(1, Math.round(npc.hp ?? 100))}%</span>`
+        : (npc.hp !== undefined && npc.hp < 100 ? ` <span class="text-amber-300">HP ${Math.round(npc.hp)}%</span>` : '');
       const statusTag = npc.headacheTimer > 0 ? ' 💢' : (npc.rumor ? ' 🗣️' : (this.probedNpcs.has(npc.id) ? ' ✓' : ''));
 
       upsertTag(
         `npc_${npc.id}`,
         `world-tag px-2 py-0.5 rounded-md ${isNear ? 'bg-slate-900/95 border-amber-400' : 'bg-slate-950/80 border-slate-700/80'} border text-[11px] font-bold text-slate-100`,
-        `${questBadge}<span style="color:${fac.color}">●</span> ${npc.avatar} ${npc.name}${statusTag}`,
+        `${questBadge}<span style="color:${fac.color}">●</span> ${npc.avatar} ${npc.name}${hpTag}${statusTag}`,
         headPos.x, headPos.y
       );
 
@@ -438,6 +461,7 @@ attachEngineMethods(class UiEngineMixin {
 
       const copFlash = Math.sin(elapsed * 12) > 0;
       for (const n of this.npcs) {
+        if (n.ko) continue; // 已死亡 NPC 不再顯示於小地圖雷達光點
         const nx = toMx(n.x), ny = toMy(n.y);
         if (nx < -4 || nx > cw + 4 || ny < -4 || ny > ch + 4) continue;
         ctx.fillStyle = n.isEnforcer
@@ -486,9 +510,10 @@ attachEngineMethods(class UiEngineMixin {
       ctx.fillRect(v.x * sx - 2, v.y * sy - 2, 4, 4);
     }
 
-    // NPC 與任務委託人 / 巡邏員警
+    // NPC 與任務委託人 / 巡邏員警（已死亡 NPC 不顯示於小地圖）
     const copFlash = Math.sin(elapsed * 12) > 0;
     for (const n of this.npcs) {
+      if (n.ko) continue;
       const nx = n.x * sx, ny = n.y * sy;
       if (n.isEnforcer) {
         ctx.fillStyle = this.wantedStars > 0 ? (copFlash ? '#ef4444' : '#3b82f6') : '#3b82f6';
@@ -591,6 +616,23 @@ attachEngineMethods(class UiEngineMixin {
 
     const heatPct = this.wantedStars > 0 ? Math.round(this.wantedHeat) : Math.round(this.wantedHeat * 0.6);
     document.getElementById('alertBar').style.width = `${Math.min(100, heatPct)}%`;
+    const hpRound = Math.max(0, Math.round(this.player.hp ?? 100));
+    const hpValEl = document.getElementById('hpVal');
+    const hpBarEl = document.getElementById('hpBar');
+    if (hpValEl) {
+      hpValEl.textContent = `${hpRound}`;
+      hpValEl.className = hpRound <= 30
+        ? 'font-mono-tech text-rose-400 animate-pulse'
+        : (hpRound <= 60 ? 'font-mono-tech text-amber-300' : 'font-mono-tech text-emerald-300');
+    }
+    if (hpBarEl) {
+      hpBarEl.style.width = `${hpRound}%`;
+      hpBarEl.className = hpRound <= 30
+        ? 'h-full bg-gradient-to-r from-rose-700 to-rose-400 transition-all duration-150'
+        : (hpRound <= 60
+          ? 'h-full bg-gradient-to-r from-amber-600 to-amber-400 transition-all duration-150'
+          : 'h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-150');
+    }
     document.getElementById('energyVal').textContent = `${energyRound}`;
     document.getElementById('energyBar').style.width = `${energyRound}%`;
 
@@ -610,10 +652,9 @@ attachEngineMethods(class UiEngineMixin {
       const totalMin = Math.floor(this.time * 24 * 60);
       const hh = String(Math.floor(totalMin / 60)).padStart(2, '0');
       const mm = String(totalMin % 60).padStart(2, '0');
-      document.getElementById('timeDisplay').textContent = `DAY ${this.day} · ${this.isNight() ? '夜晚' : '白天'} ${hh}:${mm}`;
-      document.getElementById('sceneIcon').className = this.isNight()
-        ? 'fa-solid fa-moon text-indigo-300 text-sm'
-        : 'fa-solid fa-sun text-amber-300 text-sm';
+      const phase = this.getTimePhaseLabel();
+      document.getElementById('timeDisplay').textContent = `DAY ${this.day} · ${phase.text} ${hh}:${mm}`;
+      document.getElementById('sceneIcon').className = phase.icon;
     }
 
     const routeEl = document.getElementById('routeText');
@@ -624,15 +665,18 @@ attachEngineMethods(class UiEngineMixin {
   updateSceneUI() {
     const badge = document.getElementById('sceneBadge');
     const title = document.getElementById('sceneTitle');
+    const osmPill = document.getElementById('osmStreamPill');
     if (this.mode === 'lab') {
       badge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-xl bg-rose-950/90 border border-rose-500/50';
       title.textContent = '3D 國安地下收容室';
       title.className = 'text-xs sm:text-sm font-black tracking-wide text-rose-200';
       document.getElementById('sceneIcon').className = 'fa-solid fa-flask text-rose-400 text-sm';
+      if (osmPill) osmPill.classList.add('hidden');
     } else {
       badge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-xl bg-teal-950/80 border border-teal-500/40';
       title.textContent = this.osmMapData ? this.osmMapData.label : OSM_PRESETS.osm_ximen.name;
       title.className = 'text-xs sm:text-sm font-black tracking-wide text-teal-200';
+      if (osmPill && this.osmMapData) osmPill.classList.remove('hidden');
     }
     this.updateObjectiveUI();
   }
@@ -645,7 +689,7 @@ attachEngineMethods(class UiEngineMixin {
     const abandonBtn = document.getElementById('abandonQuestBtn');
 
     if (this.mode === 'lab') {
-      if (titleEl) titleEl.innerHTML = '<i class="fa-solid fa-skull mr-1"></i>五星被捕：國安收容室越獄';
+      if (titleEl) titleEl.innerHTML = '<i class="fa-solid fa-skull mr-1"></i>遭捕收容：國安收容室越獄';
       if (timerEl) timerEl.classList.add('hidden');
       if (distEl) distEl.classList.add('hidden');
       if (abandonBtn) abandonBtn.classList.add('hidden');
@@ -824,8 +868,17 @@ attachEngineMethods(class UiEngineMixin {
   initBindings() {
     window.addEventListener('resize', () => this.resize());
 
+    // 點擊任何介面按鈕後自動失焦，避免按空白鍵 (Space) 誤觸最後點過的按鈕！
+    document.addEventListener('click', (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest('button') : null;
+      if (btn && !btn.closest('#interactionModal') && typeof btn.blur === 'function') {
+        btn.blur();
+      }
+    });
+
     // 鍵盤操作（方向鍵 ↑↓←→ 與 WASD 專責移動／開車，並防止瀏覽器捲動）
     window.addEventListener('keydown', (e) => {
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
       const k = e.key.toLowerCase();
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault();
@@ -838,6 +891,7 @@ attachEngineMethods(class UiEngineMixin {
       if (this.paused || !this.running) return;
       if (e.code === 'Space') {
         e.preventDefault();
+        // 開車時空白鍵專責手煞車甩尾，不切換讀心視野
         if (!this.player.inVehicle) this.toggleMindVision();
       }
       else if (k === 'g') this.toggleVehicle();
@@ -900,10 +954,11 @@ attachEngineMethods(class UiEngineMixin {
       this.isDragging = false;
     });
 
-    // 滑鼠滾輪縮放視距
+    // 滑鼠滾輪縮放視距（向上滾拉近鏡頭、向下滾拉遠鏡頭，符合 3D 遊戲直覺）
     this.canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
-      this.camDist = Math.max(8, Math.min(38, this.camDist + e.deltaY * 0.015));
+      const step = Math.sign(e.deltaY) * Math.min(2.2, Math.max(0.6, Math.abs(e.deltaY) * 0.012));
+      this.camDist = Math.max(6.5, Math.min(36, this.camDist + step));
     }, { passive: false });
 
     // 觸控支援（僅滑動旋轉視角，不點擊移動人物）
@@ -1104,38 +1159,31 @@ attachEngineMethods(class UiEngineMixin {
     this._perfFrames = 0;
     this._perfLastSec = now;
 
-    // 僅在低於流暢門檻 (<52 FPS) 時才動態降解析度，高更新率螢幕 (60~165+ FPS) 一律維持 100% 原生清晰畫質！
-    const lowThresh = 52;
-    const veryLowThresh = 44;
-    const highThresh = 58;
-
+    // 防止反覆調整畫布解析度造成 WebGL 畫面閃黑：僅在連續 3 秒嚴重掉幀 (<35 FPS) 才降解析度，連續 6 秒順暢 (>=55 FPS) 才升回！
     let changed = false;
     if (fps <= 5) {
-      // 瀏覽器背景/遮擋限幀節流：保留現有畫質不降級
+      this._perfLowStreak = 0;
       this._perfHighStreak = 0;
-    } else if (fps < lowThresh) {
+    } else if (fps < 35) {
       this._perfHighStreak = 0;
-      if (this.qualityScale > 0.55) {
-        this.qualityScale = Math.max(0.55, +(this.qualityScale - 0.1).toFixed(2));
-        changed = true;
-      } else if (fps < veryLowThresh && !this._perfLowDowngraded) {
-        this._perfLowDowngraded = true;
-        if (this.postfx) this.postfx.bloomEnabled = false;
-        if (this.dirLight && this.dirLight.shadow) {
-          this.dirLight.shadow.mapSize.width = 1024;
-          this.dirLight.shadow.mapSize.height = 1024;
-          if (this.dirLight.shadow.map) {
-            this.dirLight.shadow.map.dispose();
-            this.dirLight.shadow.map = null;
-          }
+      this._perfLowStreak = (this._perfLowStreak || 0) + 1;
+      if (this._perfLowStreak >= 3) {
+        this._perfLowStreak = 0;
+        if (this.qualityScale > 0.65) {
+          this.qualityScale = Math.max(0.65, +(this.qualityScale - 0.15).toFixed(2));
+          changed = true;
+        } else if (!this._perfLowDowngraded) {
+          this._perfLowDowngraded = true;
+          if (this.postfx) this.postfx.bloomEnabled = false;
         }
       }
-    } else if (fps >= highThresh && (this.qualityScale < 1.0 || this._perfLowDowngraded)) {
+    } else if (fps >= 55 && (this.qualityScale < 1.0 || this._perfLowDowngraded)) {
+      this._perfLowStreak = 0;
       this._perfHighStreak++;
-      if (this._perfHighStreak >= 3) {
+      if (this._perfHighStreak >= 6) {
         this._perfHighStreak = 0;
         if (this.qualityScale < 1.0) {
-          this.qualityScale = Math.min(1.0, +(this.qualityScale + 0.05).toFixed(2));
+          this.qualityScale = Math.min(1.0, +(this.qualityScale + 0.1).toFixed(2));
           changed = true;
         } else if (this._perfLowDowngraded) {
           this._perfLowDowngraded = false;
@@ -1143,6 +1191,7 @@ attachEngineMethods(class UiEngineMixin {
         }
       }
     } else {
+      this._perfLowStreak = 0;
       this._perfHighStreak = 0;
     }
 

@@ -127,6 +127,50 @@ class AudioEngine {
   playConePop() {
     this.playTone(260, 'sine', 0.08, 0.08, 120);
   }
+  playGunshot() {
+    if (!this.enabled) return;
+    this.init();
+    if (!this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      // 槍口爆裂聲（高通白雜訊極短脈衝）
+      const bufLen = Math.floor(this.ctx.sampleRate * 0.11);
+      const buf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < bufLen; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufLen * 0.22));
+      }
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.frequency.setValueAtTime(1600, now);
+      hp.Q.setValueAtTime(0.8, now);
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.28, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+      src.connect(hp);
+      hp.connect(nGain);
+      nGain.connect(this.ctx.destination);
+      src.start(now);
+
+      // 低頻膛壓衝擊波
+      const osc = this.ctx.createOscillator();
+      const oGain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(210, now);
+      osc.frequency.exponentialRampToValueAtTime(48, now + 0.08);
+      oGain.gain.setValueAtTime(0.18, now);
+      oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+      osc.connect(oGain);
+      oGain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.09);
+    } catch (e) {}
+  }
+  playHit() {
+    this.playTone(135, 'sawtooth', 0.11, 0.14, 55);
+  }
 }
 
 const audio = new AudioEngine();

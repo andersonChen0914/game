@@ -290,10 +290,12 @@ attachEngineMethods(class OsmEngineMixin {
     if (!osm) return;
     const chunkGroup = new THREE.Group();
     const asphaltMat = this._osmSharedAsphaltMat || (this._osmSharedAsphaltMat = new THREE.MeshStandardMaterial({
-      map: TextureFactory.asphalt(), color: 0xffffff, roughness: 0.92
+      map: TextureFactory.asphalt(), color: 0xffffff, roughness: 0.92,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1
     }));
     const yellowMat = this._osmSharedYellowMat || (this._osmSharedYellowMat = new THREE.MeshStandardMaterial({
-      color: 0xfacc15, roughness: 0.65
+      color: 0xfacc15, roughness: 0.65,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
     }));
     const sharedRoofMat = this._osmSharedRoofMat || (this._osmSharedRoofMat = new THREE.MeshStandardMaterial({
       map: TextureFactory.taipeiRoof(), color: 0xb8c0be, roughness: 0.84
@@ -510,15 +512,17 @@ attachEngineMethods(class OsmEngineMixin {
           const segLen3 = len * SCALE + rw3 * 0.36;
           const ang = Math.atan2(dx, dy);
 
-          const segGeo = new THREE.BoxGeometry(rw3, 0.06, segLen3);
+          // 依道路等級與路段微幅分層 Y 高度，徹底消除十字路口重疊道路與雙黃線的 Z-Fighting 閃爍！
+          const yLayer = (roadW >= 100 ? 0.012 : (roadW >= 72 ? 0.006 : 0.0)) + ((Math.abs(el.id) + i) % 7) * 0.0012;
+          const segGeo = new THREE.BoxGeometry(rw3, 0.04, segLen3);
           segGeo.rotateY(ang);
-          segGeo.translate(to3DX(mx), 0.022, to3DZ(my));
+          segGeo.translate(to3DX(mx), 0.022 + yLayer, to3DZ(my));
           this._pushGeoToBucket(asphaltBucket, segGeo, 0, -1, true);
 
           if (roadW >= 72 && len > 36) {
-            const ylGeo = new THREE.BoxGeometry(0.16, 0.068, Math.max(1, len * SCALE * 0.72));
+            const ylGeo = new THREE.BoxGeometry(0.16, 0.014, Math.max(1, len * SCALE * 0.72));
             ylGeo.rotateY(ang);
-            ylGeo.translate(to3DX(mx), 0.028, to3DZ(my));
+            ylGeo.translate(to3DX(mx), 0.056 + yLayer * 0.5, to3DZ(my));
             this._pushGeoToBucket(yellowBucket, ylGeo, 0, -1, true);
           }
 
@@ -713,9 +717,25 @@ attachEngineMethods(class OsmEngineMixin {
     const carPool = wideSpots.length >= carSpecs.length ? wideSpots : spots;
     const chosenVehs = [];
     for (let i = 0; i < carSpecs.length; i++) {
-      const sp = carPool[Math.min(carPool.length - 1, Math.floor((i + 1) * Math.max(1, carPool.length / (carSpecs.length + 2))))] || { x: centerSpot.x + 85 * (i + 1), y: centerSpot.y, heading: 0 };
-      const safe = this.resolveCircleStatic(sp.x, sp.y, 44);
-      chosenVehs.push({ ...carSpecs[i], x: safe.x, y: safe.y, rotY: sp.heading || 0 });
+      // 強制每台車與已生成車輛保持至少 150px 間距，避免兩車在路口車頭對撞卡在一起！
+      let chosenSp = null;
+      const startIdx = Math.min(carPool.length - 1, Math.floor((i + 1) * Math.max(1, carPool.length / (carSpecs.length + 2))));
+      for (let k = 0; k < carPool.length; k++) {
+        const cand = carPool[(startIdx + k) % carPool.length];
+        if (!cand) continue;
+        const safe = this.resolveCircleStatic(cand.x, cand.y, 46);
+        const tooClose = chosenVehs.some(v => Math.hypot(v.x - safe.x, v.y - safe.y) < 150);
+        if (!tooClose) {
+          chosenSp = { x: safe.x, y: safe.y, heading: cand.heading || 0 };
+          break;
+        }
+      }
+      if (!chosenSp) {
+        const fb = carPool[startIdx] || { x: centerSpot.x + 165 * (i + 1), y: centerSpot.y, heading: 0 };
+        const safe = this.resolveCircleStatic(fb.x, fb.y, 46);
+        chosenSp = { x: safe.x, y: safe.y, heading: fb.heading || 0 };
+      }
+      chosenVehs.push({ ...carSpecs[i], x: chosenSp.x, y: chosenSp.y, rotY: chosenSp.heading });
     }
     this._spawnVehiclesFromList(chosenVehs, {});
     for (const v of this.vehicles) {

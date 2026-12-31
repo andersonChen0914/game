@@ -127,6 +127,75 @@ attachEngineMethods(class GameplayEngineMixin {
     this.syncPlayerFormVisibility();
   }
 
+  // 玩家受創扣血（支援車內裝甲減傷、中彈紅光警示與生命歸零 GTA WASTED 重傷送醫！）
+  damagePlayer(amount, sourceName = '警方火力') {
+    if (!this.running || this.paused || amount <= 0) return;
+    let dmg = amount;
+    // 在車內時車體可擋掉一半以上子彈傷害，但車輛耐久度也會受損
+    if (this.player.inVehicle) {
+      dmg = Math.max(2, Math.round(amount * 0.45));
+      this.player.inVehicle.health = Math.max(10, (this.player.inVehicle.health || 100) - Math.round(amount * 0.6));
+    }
+    this.player.hp = Math.max(0, (this.player.hp ?? 100) - dmg);
+    this.player.lastDamageTime = performance.now();
+    this.damageFlash = 1.0;
+    this.camShake = Math.max(this.camShake, 0.32);
+    audio.playHit();
+    this.spawnFloatText(this.player.x, this.player.y, `🩸 -${dmg} HP`, '#ef4444', 3.0);
+    this.updateHUD();
+
+    if (this.player.hp <= 0) {
+      this.handlePlayerWasted(sourceName);
+    }
+  }
+
+  handlePlayerWasted(sourceName = '警方火力') {
+    this.detachPlayerFromVehicle();
+    if (this.bullets) {
+      for (const b of this.bullets) {
+        if (b.mesh) this.fxGroup.remove(b.mesh);
+      }
+      this.bullets = [];
+    }
+    const bill = Math.min(Math.round(this.cash), 800);
+    this.cash = Math.max(0, this.cash - bill);
+    this.wantedStars = 0;
+    this.wantedHeat = 0;
+    this.wantedCooldownTimer = 0;
+    this.bustProgress = 0;
+    this.player.hp = this.player.maxHp || 100;
+    this.damageFlash = 0;
+    const dmgEl = document.getElementById('damageFlashOverlay');
+    if (dmgEl) dmgEl.style.opacity = '0';
+
+    if (this.osmMapData && this.osmMapData.roadSpots && this.osmMapData.roadSpots.length > 0) {
+      const sp = this.osmMapData.roadSpots[0];
+      const safe = this.resolveCircleStatic(sp.x, sp.y, this.player.radius);
+      this.player.x = safe.x;
+      this.player.y = safe.y;
+    }
+    this.player.form = 'human';
+    this.syncPlayerFormVisibility();
+    this.player.group.position.set(to3DX(this.player.x), 0, to3DZ(this.player.y));
+    this.npcs.forEach(n => { n.suspicion = Math.min(n.suspicion || 0, 20); });
+
+    audio.playAlert();
+    this.addLog(`🏥 遭 ${sourceName} 擊倒重傷送醫（急診費 NT$ ${bill}），通緝已清除。`);
+    this.paused = true;
+    this.updateHUD();
+    this.showEndingModal({
+      icon: '🏥',
+      tag: 'WASTED · 生命值歸零',
+      title: '重傷倒地：臺大醫院急診出院',
+      desc: `你在街頭交火中遭【${sourceName}】擊倒重傷，經救護車緊急送醫撿回一命！急診醫藥費扣除 NT$ ${bill.toLocaleString()}，全區通緝已解除、生命值恢復至 100%。`,
+      continueLabel: '出院重返台北街頭',
+      onContinue: () => {
+        document.getElementById('endingModal').classList.add('hidden');
+        this.paused = false;
+      }
+    });
+  }
+
   handlePoliceBusted(enforcer) {
     if (this.player.inVehicle) {
       const v = this.player.inVehicle;
@@ -264,9 +333,15 @@ attachEngineMethods(class GameplayEngineMixin {
     this.floatTexts = [];
     this.searchlights = [];
     this.impactParticles = [];
+    this.bullets = [];
+    this.damageFlash = 0;
+    this.player.hp = 100;
+    this.player.maxHp = 100;
+    this.player.lastDamageTime = 0;
     this.camShake = 0;
     this.smallTalkCooldown = 8;
     this.labelsLayer.innerHTML = '';
+    if (this._labelNodes) this._labelNodes.clear();
 
     // 生成 16 位台灣街頭 3D 寫實真人 NPC
     this.npcs = NPC_TEMPLATES.map(t => ({
@@ -359,6 +434,17 @@ attachEngineMethods(class GameplayEngineMixin {
     this.player.propMesh = ModelFactory.createPropMesh(true);
     this.player.group.add(this.player.propMesh);
 
+    // 進入地下收容室後清空地面通緝並隱藏 OSM 串流狀態列，避免 HUD 殘留地面狀態
+    this.wantedStars = 0;
+    this.wantedHeat = 0;
+    this.wantedCooldownTimer = 0;
+    this.bustProgress = 0;
+    this.player.hp = this.player.maxHp || 100;
+    this.damageFlash = 0;
+    this.bullets = [];
+    const osmPill = document.getElementById('osmStreamPill');
+    if (osmPill) osmPill.classList.add('hidden');
+
     this.player.x = 220;
     this.player.y = 335;
     this.player.moveTarget = null;
@@ -446,6 +532,10 @@ attachEngineMethods(class GameplayEngineMixin {
   returnToTownFromLab(method) {
     this.mode = 'town';
     this.escapedLabCount++;
+    this.totalQuestsCompleted++;
+    this.bustProgress = 0;
+    const osmPill = document.getElementById('osmStreamPill');
+    if (osmPill && this.osmMapData) osmPill.classList.remove('hidden');
     this.clearGroup(this.entityGroup);
     this.clearGroup(this.fxGroup);
     if (this.osmMapData) {
@@ -501,12 +591,49 @@ attachEngineMethods(class GameplayEngineMixin {
     this.updateHUD();
   }
 
+  // 在 OSM 即時實景模式挑選「可到達且不在建築內」的真實街道路點供任務使用
+  _pickOsmQuestSpot(minDist = 240, maxDist = 820) {
+    const osm = this.osmMapData;
+    if (!osm || !osm.roadSpots || osm.roadSpots.length === 0) return null;
+    const candidates = osm.roadSpots.filter(sp => {
+      const d = Math.hypot(sp.x - this.player.x, sp.y - this.player.y);
+      return d >= minDist && d <= maxDist;
+    });
+    const pool = candidates.length > 0 ? candidates : osm.roadSpots;
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    if (!pick) return null;
+    const safe = this.resolveCircleStatic(pick.x, pick.y, 44);
+    return { x: safe.x, y: safe.y, name: pick.name || '西門町實景街口' };
+  }
+
   // ---------- 台灣開放世界任務系統（主支線 + 無限隨機街頭委託 + 3D GPS） ----------
   startQuest(questObj) {
+    const clonedSteps = questObj.steps.map(s => ({ ...s }));
+    // OSM 模式下自動把固定地圖座標重對應到鄰近真實可達街道，避免目標落入建築或過遠！
+    if (this.osmMapData) {
+      for (const st of clonedSteps) {
+        if (st.npcId) {
+          const tn = this.npcs.find(n => n.id === st.npcId);
+          if (tn) { st.targetX = tn.x; st.targetY = tn.y; }
+        } else if (st.type === 'enter_tagged_car' && st.questTag) {
+          const tv = this.vehicles.find(v => v.questTag === st.questTag);
+          if (tv) { st.targetX = tv.x; st.targetY = tv.y; }
+        } else if (st.type === 'collect_secrets') {
+          const tn = this.npcs.find(n => n.id === 'mayor' || n.id === 'assistant');
+          if (tn) { st.targetX = tn.x; st.targetY = tn.y; }
+        } else if (st.type === 'reach_zone' || st.type === 'pickup_zone' || st.type === 'deliver_tagged_car' || st.type === 'hack_police_quest') {
+          const spot = this._pickOsmQuestSpot(260, 820);
+          if (spot) {
+            st.targetX = spot.x;
+            st.targetY = spot.y;
+          }
+        }
+      }
+    }
     this.activeQuest = {
       ...questObj,
       stepIdx: 0,
-      steps: questObj.steps.map(s => ({ ...s })),
+      steps: clonedSteps,
       timer: questObj.timeLimit || 0,
       maxTimer: questObj.timeLimit || 0
     };
@@ -524,14 +651,22 @@ attachEngineMethods(class GameplayEngineMixin {
   }
 
   generateRandomQuest(giverNpc) {
-    const spots = [
-      { name: '西門紅樓八角古蹟前', x: 1320, y: 1295 },
-      { name: '台北天后宮（成都路）', x: 755, y: 1152 },
-      { name: '萬年商業大樓正門', x: 1310, y: 735 },
-      { name: '7-ELEVEN 漢中門市', x: 1835, y: 325 },
-      { name: '錢櫃中華新館 KTV', x: 2285, y: 600 }
-    ];
-    const dest = spots[Math.floor(Math.random() * spots.length)];
+    let dest;
+    if (this.osmMapData) {
+      const osmSpot = this._pickOsmQuestSpot(280, 780);
+      dest = osmSpot
+        ? { name: osmSpot.name || '西門町實景街口', x: osmSpot.x, y: osmSpot.y }
+        : { name: '西門紅樓前廣場', x: this.player.x + 320, y: this.player.y + 180 };
+    } else {
+      const spots = [
+        { name: '西門紅樓八角古蹟前', x: 1320, y: 1295 },
+        { name: '台北天后宮（成都路）', x: 755, y: 1152 },
+        { name: '萬年商業大樓正門', x: 1310, y: 735 },
+        { name: '7-ELEVEN 漢中門市', x: 1835, y: 325 },
+        { name: '錢櫃中華新館 KTV', x: 2285, y: 600 }
+      ];
+      dest = spots[Math.floor(Math.random() * spots.length)];
+    }
     const roll = Math.random();
     const giverLabel = giverNpc ? giverNpc.name : '街頭佈告欄';
 
@@ -548,7 +683,7 @@ attachEngineMethods(class GameplayEngineMixin {
         ]
       };
     } else {
-      const candidates = this.npcs.filter(n => !n.isEnforcer && (!giverNpc || n.id !== giverNpc.id));
+      const candidates = this.npcs.filter(n => !n.isEnforcer && !n.ko && (!giverNpc || n.id !== giverNpc.id));
       const targetNpc = candidates[Math.floor(Math.random() * candidates.length)] || this.npcs[0];
       return {
         id: `rnd_probe_${Date.now()}`,
@@ -680,6 +815,14 @@ attachEngineMethods(class GameplayEngineMixin {
         this.reduceWantedStars(2, '🕶️ KTV 堂口小弟立刻拉下鐵門掩護，幫你消除 2★ 通緝！');
         this.advanceQuestStep();
       }
+    } else if (st.type === 'hack_police_quest' && dist < (st.radius || 90)) {
+      // 支援 OSM 模式直接在導航光圈完成派出所證物晶片調包（偽裝警員免通緝，硬闖 +3★）
+      if (this.player.disguiseFaction === 'authority') {
+        this.showToast('🎭 穿著警服大搖大擺調包證物晶片，全程零通緝！', 'teal');
+      } else {
+        this.addWantedStars(3, '🚨 強行駭入派出所證物終端！觸發 3★ 全城警網圍捕！');
+      }
+      this.advanceQuestStep();
     } else if (st.type === 'collect_secrets' && Array.isArray(st.secretsNeeded)) {
       if (st.secretsNeeded.every(sid => this.secrets.has(sid))) {
         this.advanceQuestStep();
@@ -1131,7 +1274,8 @@ attachEngineMethods(class GameplayEngineMixin {
 
     const mindBox = document.getElementById('modalMindBox');
     const probed = this.probedNpcs.has(npc.id);
-    if (this.mindVision || probed || fromProbe) {
+    // 僅在實際完成「深度讀心 [E]」後才顯示真實內心想法，修正尚未讀心前對話偷洩密的問題
+    if (probed || fromProbe) {
       mindBox.classList.remove('hidden');
       document.getElementById('modalSusTag').textContent = `警覺度 ${Math.round(npc.suspicion)}%`;
       document.getElementById('modalThought').textContent = npc.thought;

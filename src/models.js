@@ -8,16 +8,12 @@ const ModelFactory = {
   createHumanMesh(coatHex = 0x334155, accentHex = 0x5eead4, hatType = 'none', isFemale = false) {
     const group = new THREE.Group();
 
-    // 低調的地面腳底選取環（平時極淡不破壞 GTA 寫實感，僅靠近或警戒時顯眼）
+    // 移除人物腳底發光環，保留 GTA 寫實街景視覺（不再於人物腳下顯示光圈）
     const badgeMat = new THREE.MeshStandardMaterial({
       color: accentHex, emissive: accentHex, emissiveIntensity: 0.35, roughness: 0.4
     });
-    const ringGeo = new THREE.RingGeometry(0.56, 0.66, 24);
-    const ringMat = new THREE.MeshBasicMaterial({ color: accentHex, side: THREE.DoubleSide, transparent: true, opacity: 0.28 });
-    const ring = new THREE.Mesh(ringGeo, ringMat);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.03;
-    group.add(ring);
+    const ring = null;
+    const ringMat = null;
 
     const hatGroup = new THREE.Group();
     const slotKey = isFemale ? 'human_female' : 'human';
@@ -149,9 +145,10 @@ const ModelFactory = {
       }
 
       const h = gltfInst.fittedHeight || 2.12;
-      const hatBaseY = h * 0.96;
-      hatGroup.position.set(0, hatBaseY, 0.02);
-      hatGroup.scale.setScalar(0.55);
+      // 精準對齊寫實真人頭頂與五官比例，避免墨鏡／警帽／護目鏡浮在臉前或頭頂上方
+      const hatBaseY = isFemale ? h * 0.905 : h * 0.915;
+      hatGroup.position.set(0, hatBaseY, 0);
+      hatGroup.scale.setScalar(0.42);
       group.add(hatGroup);
 
       // 針對高面數男性骨骼真人（58.7k 面）建立極輕量中遠距 LOD 替身（< 180 面，零骨骼蒙皮），遠處 NPC 自動切換可省 85% GPU 蒙皮負荷！
@@ -588,37 +585,45 @@ const ModelFactory = {
     while (hatGroup.children.length) hatGroup.remove(hatGroup.children[0]);
     if (hatType === 'tophat') {
       const m = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 });
-      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 0.07, 14), m);
-      const top = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.52, 14), m);
-      top.position.y = 0.28;
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.06, 14), m);
+      brim.position.y = 0.14;
+      const top = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.30, 0.44, 14), m);
+      top.position.y = 0.38;
       hatGroup.add(brim, top);
     } else if (hatType === 'cap') {
       const m = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.6 });
-      const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.4, 0.22, 12), m);
-      dome.position.y = 0.05;
-      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.06, 0.35), m);
-      visor.position.set(0, -0.02, 0.3);
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), m);
+      dome.position.set(0, 0.02, 0);
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.05, 0.28), m);
+      visor.position.set(0, 0.03, 0.26);
       hatGroup.add(dome, visor);
     } else if (hatType === 'helmet') {
       const m = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4, metalness: 0.2 });
-      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), m);
-      dome.position.y = -0.15;
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), m);
+      dome.position.y = -0.02;
       hatGroup.add(dome);
     } else if (hatType === 'visor') {
-      const m = new THREE.MeshStandardMaterial({ color: 0x2dd4bf, emissive: 0x14b8a6, emissiveIntensity: 0.7 });
-      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.14, 0.18), m);
-      visor.position.set(0, -0.25, 0.33);
+      // 貼合臉部的細緻科技透明眼鏡（不再出現浮空大藍塊）
+      const m = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 0.45, transparent: true, opacity: 0.72, roughness: 0.15 });
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.075, 0.05), m);
+      visor.position.set(0, -0.10, 0.21);
       hatGroup.add(visor);
     } else if (hatType === 'bun') {
       const m = new THREE.MeshStandardMaterial({ color: 0x3b2f2f, roughness: 0.8 });
-      const bun = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 10), m);
-      bun.position.set(0, 0.1, -0.24);
+      const bun = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), m);
+      bun.position.set(0, 0.05, -0.22);
       hatGroup.add(bun);
     } else if (hatType === 'shades') {
-      const m = new THREE.MeshStandardMaterial({ color: 0x020617, metalness: 0.8, roughness: 0.2 });
-      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.14, 0.14), m);
-      glass.position.set(0, -0.26, 0.35);
-      hatGroup.add(glass);
+      // 貼合鼻樑的雙鏡片墨鏡（左右鏡片＋中橋，絕不浮空突出）
+      const m = new THREE.MeshStandardMaterial({ color: 0x090d16, metalness: 0.82, roughness: 0.18 });
+      const lensGeo = new THREE.BoxGeometry(0.14, 0.075, 0.035);
+      const lLens = new THREE.Mesh(lensGeo, m);
+      lLens.position.set(-0.085, -0.10, 0.21);
+      const rLens = new THREE.Mesh(lensGeo, m);
+      rLens.position.set(0.085, -0.10, 0.21);
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.022, 0.03), m);
+      bridge.position.set(0, -0.09, 0.215);
+      hatGroup.add(lLens, rLens, bridge);
     }
   },
 

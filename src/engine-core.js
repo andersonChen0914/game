@@ -11,7 +11,7 @@ class GameEngine3D {
 
     this.viewW = window.innerWidth;
     this.viewH = window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(46, this.viewW / this.viewH, 0.5, 220);
+    this.camera = new THREE.PerspectiveCamera(46, this.viewW / this.viewH, 0.6, 220);
 
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
     // 原生 1:1 像素比避免 Windows 125%/150% 縮放造成內顯額外 56%~125% 像素填充負擔
@@ -21,9 +21,8 @@ class GameEngine3D {
     this.renderer.setPixelRatio(this.maxPR);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.shadowMap.needsUpdate = true;
-    this._shadowFrame = 0;
+    // 每幀同步陰影並配合 texel-snapping，徹底消除隔幀陰影閃爍與邊緣抖動！
+    this.renderer.shadowMap.autoUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.outputEncoding = THREE.sRGBEncoding;
@@ -40,6 +39,14 @@ class GameEngine3D {
     this.sharedRumorGeo = null;
     this.sharedSparkGeo = new THREE.BoxGeometry(0.10, 0.10, 0.24);
     this.sharedSmokeGeo = new THREE.SphereGeometry(0.17, 7, 7);
+    this.sharedBulletGeo = new THREE.BoxGeometry(0.08, 0.08, 0.68);
+    this.sharedBulletMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+    this.sharedMuzzleGeo = new THREE.SphereGeometry(0.24, 6, 6);
+    this.sharedMuzzleMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.92 });
+    this.sharedBulletGeo.userData = { sharedGLTF: true };
+    this.sharedBulletMat.userData = { sharedGLTF: true };
+    this.sharedMuzzleGeo.userData = { sharedGLTF: true };
+    this.sharedMuzzleMat.userData = { sharedGLTF: true };
     this.sharedSparkMats = [
       new THREE.MeshBasicMaterial({ color: 0xfff3b0 }),
       new THREE.MeshBasicMaterial({ color: 0xfbbf24 }),
@@ -91,6 +98,8 @@ class GameEngine3D {
     this.worldColliders = [];
     this.dynamicProps = [];
     this.impactParticles = [];
+    this.bullets = [];
+    this.damageFlash = 0;
     this.osmMapData = null; // 若非 null，表示目前處於即時 OpenStreetMap 實景街區模式
 
     // 場景容器群組
@@ -183,6 +192,9 @@ class GameEngine3D {
       walkPhase: 0,
       speed: 210,
       radius: 20,
+      hp: 100,
+      maxHp: 100,
+      lastDamageTime: 0,
       form: 'human', // 'human' | 'prop' | 'true'
       inVehicle: null,
       disguiseId: null,
