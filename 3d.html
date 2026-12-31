@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>寶島潛伏 GTA：台北西門町實景沙盒（OSM 真實街區）</title>
+  <title>寶島潛伏 GTA：全台灣無縫實景物理沙盒（DEM 地形 × OSM 真實街區）</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- Google Fonts: Noto Sans TC & JetBrains Mono -->
@@ -21,7 +21,7 @@
   <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/libs/meshopt_decoder.js"
           onerror="this.onerror=null;this.src='https://unpkg.com/three@0.128.0/examples/js/libs/meshopt_decoder.js'"></script>
 
-  <link rel="stylesheet" href="./src/styles.css?v=20261231e">
+  <link rel="stylesheet" href="./src/styles.css?v=20261231k">
 </head>
 <body class="h-screen w-screen flex flex-col overflow-hidden bg-[#0b0f16]">
 
@@ -38,7 +38,7 @@
       </div>
 
       <!-- 即時所在台灣地標膠囊 -->
-      <div id="routeBadge" class="hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800/80 border border-slate-600/50 text-xs font-bold text-slate-200">
+      <div id="routeBadge" class="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800/80 border border-slate-600/50 text-xs font-bold text-slate-200">
         <i class="fa-solid fa-location-dot text-amber-400"></i>
         <span id="routeText">西門站 6 號出口</span>
       </div>
@@ -47,12 +47,12 @@
     <!-- 中央：新台幣 NT$ + GTA 五星通緝 + 外星異能能量 -->
     <div class="flex items-center gap-3 sm:gap-5 flex-1 justify-center max-w-2xl">
       <!-- 新台幣現金與已完成任務 -->
-      <div class="flex flex-col items-start bg-slate-900/85 border border-emerald-500/35 rounded-xl px-3 py-1">
-        <div class="text-[10px] font-bold text-slate-400 flex items-center gap-1.5">
+      <div class="flex flex-col items-start bg-slate-900/85 border border-emerald-500/35 rounded-xl px-3 py-1 shrink-0 whitespace-nowrap">
+        <div class="text-[10px] font-bold text-slate-400 flex items-center gap-1.5 whitespace-nowrap">
           <span>現金</span>
           <span class="text-teal-400 font-mono-tech">· <span id="questDoneVal">0</span> 任務完成</span>
         </div>
-        <div class="text-sm sm:text-base font-black font-mono-tech text-emerald-400 tracking-tight">
+        <div class="text-sm sm:text-base font-black font-mono-tech text-emerald-400 tracking-tight whitespace-nowrap">
           NT$ <span id="cashVal">1,500</span>
         </div>
       </div>
@@ -103,9 +103,9 @@
         <i class="fa-solid fa-map-location-dot text-sky-400"></i>
         <span class="hidden sm:inline">OSM實景</span>
       </button>
-      <button id="togglePerfModeBtn" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-teal-500/45 text-xs font-bold text-teal-200 flex items-center gap-1.5" title="切換「極速無上限（不鎖幀數＋單通道 ACES 直繪）」與「HDR 泛光（高階顯卡專用）」">
+      <button id="togglePerfModeBtn" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-teal-500/45 text-xs font-bold text-teal-200 flex items-center gap-1.5" title="CPU 多核心 Web Worker 與 GPU 獨顯硬體加速／畫質檔位設定">
         <i id="perfModeIcon" class="fa-solid fa-bolt text-emerald-400"></i>
-        <span id="perfModeLabel" class="hidden sm:inline">極速無上限</span>
+        <span id="perfModeLabel" class="hidden sm:inline">極速獨顯</span>
       </button>
       <button id="toggleCamModeBtn" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-500/40 text-xs font-bold text-amber-200 flex items-center gap-1.5" title="切換 GTA 追尾低視角 / 高空俯視角 [V]">
         <i class="fa-solid fa-video text-amber-400"></i>
@@ -142,6 +142,17 @@
 
     <!-- 中彈受創紅色警示暈影層 -->
     <div id="damageFlashOverlay" class="absolute inset-0 pointer-events-none z-[18] opacity-0 transition-opacity duration-100" style="box-shadow: inset 0 0 110px 28px rgba(220, 38, 38, 0.85); background: radial-gradient(circle, transparent 52%, rgba(185, 28, 28, 0.35) 100%);"></div>
+
+    <!-- GTA 持槍中心準星（僅裝備武器且步行時顯示，瞄準敵人變紅） -->
+    <div id="crosshair" class="hidden absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none z-[16]">
+      <div class="relative w-6 h-6 flex items-center justify-center">
+        <div class="absolute top-0 w-[1.5px] h-1.5 bg-white/85 shadow"></div>
+        <div class="absolute bottom-0 w-[1.5px] h-1.5 bg-white/85 shadow"></div>
+        <div class="absolute left-0 h-[1.5px] w-1.5 bg-white/85 shadow"></div>
+        <div class="absolute right-0 h-[1.5px] w-1.5 bg-white/85 shadow"></div>
+        <div id="crosshairDot" class="w-1 h-1 rounded-full bg-amber-300 transition-transform"></div>
+      </div>
+    </div>
 
     <!-- 左上浮動：目前偽裝身分與任務引導 -->
     <div class="absolute top-3 left-3 z-10 flex flex-col gap-2 pointer-events-none max-w-[270px] sm:max-w-xs">
@@ -249,58 +260,145 @@
       <div id="gltfSlotList" class="flex flex-col gap-2 text-xs"></div>
     </aside>
 
-    <!-- 右上浮動：OpenStreetMap 真實台灣地圖實景載入器（免 API Key 即時轉換真實道路與建築） -->
-    <aside id="osmDrawer" class="hidden absolute top-3 right-3 z-20 w-80 sm:w-96 max-h-[78vh] glass-panel rounded-2xl p-3.5 flex flex-col gap-2.5 overflow-y-auto custom-scroll pointer-events-auto">
+    <!-- 右上浮動：全台灣無縫實景物理地圖載入器（DEM 海拔地形 × 跨河大橋 × 海岸水域 × 任意地名搜尋） -->
+    <aside id="osmDrawer" class="hidden absolute top-3 right-3 z-20 w-80 sm:w-96 max-h-[80vh] glass-panel rounded-2xl p-3.5 flex flex-col gap-2.5 overflow-y-auto custom-scroll pointer-events-auto">
       <div class="flex items-center justify-between border-b border-slate-700 pb-2">
         <h3 class="text-sm font-black text-sky-300 flex items-center gap-1.5">
-          <i class="fa-solid fa-earth-asia"></i> OpenStreetMap 真實台灣街景
+          <i class="fa-solid fa-earth-asia"></i> 全台灣無縫實景物理世界
         </h3>
         <button id="closeOsmBtn" class="text-slate-400 hover:text-white text-sm px-1.5">
           <i class="fa-solid fa-xmark"></i>
         </button>
       </div>
       <div id="osmStatusBox" class="text-[11px] text-slate-300 leading-relaxed bg-slate-900/75 border border-sky-500/30 rounded-xl px-2.5 py-2">
-        目前地圖：<strong class="text-sky-300">台北西門町・紅樓（OSM 即時真實輪廓）</strong>（預設啟動自動串流載入）。
+        全台灣為<strong class="text-emerald-300">單一連續實體公路網</strong>（1.08km 連續公路骨幹＋平滑橋樑引道＋54km DEM 預載），點「<strong class="text-cyan-300">🧭 導航</strong>」即可直接開車一路連通全島！
       </div>
-      <div class="text-[11px] font-bold text-slate-400">一鍵即時串接 OpenStreetMap（Overpass API）真實建築輪廓與路網：</div>
-      <div id="osmPresetList" class="flex flex-col gap-1.5 text-xs">
-        <button data-osm-preset="osm_ximen" class="w-full text-left px-3 py-2 rounded-xl bg-sky-900/80 hover:bg-sky-800 border border-sky-400/60 text-sky-100 font-bold flex items-center justify-between">
-          <span>🗺️ 台北西門町・紅樓（OSM 即時真實輪廓）</span>
-          <span class="text-[10px] font-mono-tech text-sky-200">預設 · 25.042, 121.507</span>
-        </button>
-        <button data-osm-preset="osm_101" class="w-full text-left px-3 py-2 rounded-xl bg-sky-950/80 hover:bg-sky-900 border border-sky-500/40 text-sky-100 font-bold flex items-center justify-between">
-          <span>🏙️ 台北信義區・台北 101（OSM 即時街廓）</span>
-          <span class="text-[10px] font-mono-tech text-sky-300">25.034, 121.564</span>
-        </button>
-        <button data-osm-preset="osm_raohe" class="w-full text-left px-3 py-2 rounded-xl bg-sky-950/80 hover:bg-sky-900 border border-sky-500/40 text-sky-100 font-bold flex items-center justify-between">
-          <span>🌙 台北饒河街夜市・松山車站（OSM 即時街廓）</span>
-          <span class="text-[10px] font-mono-tech text-sky-300">25.051, 121.577</span>
-        </button>
-        <button data-osm-preset="osm_fengjia" class="w-full text-left px-3 py-2 rounded-xl bg-sky-950/80 hover:bg-sky-900 border border-sky-500/40 text-sky-100 font-bold flex items-center justify-between">
-          <span>🧋 台中逢甲夜市商圈（OSM 即時街廓）</span>
-          <span class="text-[10px] font-mono-tech text-sky-300">24.179, 120.647</span>
-        </button>
-        <button data-osm-preset="osm_liuhe" class="w-full text-left px-3 py-2 rounded-xl bg-sky-950/80 hover:bg-sky-900 border border-sky-500/40 text-sky-100 font-bold flex items-center justify-between">
-          <span>🌴 高雄六合夜市・美麗島（OSM 即時街廓）</span>
-          <span class="text-[10px] font-mono-tech text-sky-300">22.631, 120.302</span>
-        </button>
-      </div>
-      <div class="border-t border-slate-700/80 pt-2 flex flex-col gap-1.5">
-        <div class="text-[11px] font-bold text-slate-400">或輸入任意 Google Maps 經緯度（緯度, 經度）：</div>
+      <div class="border-b border-slate-700/80 pb-2.5 flex flex-col gap-1.5">
+        <div class="text-[11px] font-bold text-amber-300">🔍 全台灣任意地名（直接開車導航 或 快速空降）：</div>
         <div class="flex gap-1.5">
-          <input id="osmCoordInput" type="text" placeholder="例如 25.0423, 121.5068" class="flex-1 px-2.5 py-1.5 rounded-xl bg-slate-950/85 border border-slate-700 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-400 font-mono-tech" />
-          <button id="osmLoadCustomBtn" class="px-3 py-1.5 rounded-xl bg-sky-700 hover:bg-sky-600 text-white text-xs font-bold border border-sky-400/50">載入</button>
+          <input id="osmCoordInput" type="text" placeholder="輸入台北101、九份、淡水、台中或經緯度" class="flex-1 px-2.5 py-1.5 rounded-xl bg-slate-950/85 border border-slate-700 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-400" />
+          <button id="osmDriveCustomBtn" class="px-2.5 py-1.5 rounded-xl bg-cyan-700 hover:bg-cyan-600 text-white text-xs font-bold border border-cyan-400/50 shrink-0" title="沿真實台灣公路連續開車導航過去">🧭 導航</button>
+          <button id="osmLoadCustomBtn" class="px-2.5 py-1.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-100 text-xs font-bold border border-slate-500/50 shrink-0" title="直接傳送空降到該處">空降</button>
+        </div>
+      </div>
+      <div class="text-[11px] font-bold text-slate-400">全台灣 13 大地標（皆由真實公路無縫相連，可點「🧭 導航」一路開過去）：</div>
+      <div id="osmPresetList" class="flex flex-col gap-1.5 text-xs">
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-sky-900/75 border border-sky-400/60 text-sky-100 font-bold">
+          <span class="flex-1 truncate">🗺️ 台北西門町・紅樓（起點）</span>
+          <button data-osm-drive="osm_ximen" class="px-2 py-0.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-[10px] text-white shrink-0">🧭 導航</button>
+          <button data-osm-preset="osm_ximen" class="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] text-sky-200 shrink-0">空降</button>
+        </div>
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-cyan-950/75 border border-cyan-500/45 text-cyan-100 font-bold">
+          <span class="flex-1 truncate">🌉 台北橋・淡水河跨河大橋</span>
+          <button data-osm-drive="osm_taipei_br" class="px-2 py-0.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-[10px] text-white shrink-0">🧭 導航</button>
+          <button data-osm-preset="osm_taipei_br" class="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] text-cyan-200 shrink-0">空降</button>
+        </div>
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-950/75 border border-emerald-500/45 text-emerald-100 font-bold">
+          <span class="flex-1 truncate">⛰️ 陽明山・仰德大道山路</span>
+          <button data-osm-drive="osm_yangming" class="px-2 py-0.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-[10px] text-white shrink-0">🧭 導航</button>
+          <button data-osm-preset="osm_yangming" class="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] text-emerald-200 shrink-0">空降</button>
+        </div>
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-sky-950/75 border border-sky-500/40 text-sky-100 font-bold">
+          <span class="flex-1 truncate">🏙️ 台北信義區・台北 101</span>
+          <button data-osm-drive="osm_101" class="px-2 py-0.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-[10px] text-white shrink-0">🧭 導航</button>
+          <button data-osm-preset="osm_101" class="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] text-sky-200 shrink-0">空降</button>
+        </div>
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-cyan-950/75 border border-cyan-500/40 text-cyan-100 font-bold">
+          <span class="flex-1 truncate">⚓ 基隆港・廟口海岸</span>
+          <button data-osm-drive="osm_keelung" class="px-2 py-0.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-[10px] text-white shrink-0">🧭 導航</button>
+          <button data-osm-preset="osm_keelung" class="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] text-cyan-200 shrink-0">空降</button>
+        </div>
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-sky-950/75 border border-sky-500/40 text-sky-100 font-bold">
+          <span class="flex-1 truncate">💻 新竹科學園區</span>
+          <button data-osm-drive="osm_hsinchu" class="px-2 py-0.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-[10px] text-white shrink-0">🧭 導航</button>
+          <button data-osm-preset="osm_hsinchu" class="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] text-sky-200 shrink-0">空降</button>
+        </div>
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-sky-950/75 border border-sky-500/40 text-sky-100 font-bold">
+          <span class="flex-1 truncate">🧋 台中逢甲夜市商圈</span>
+          <button data-osm-drive="osm_fengjia" class="px-2 py-0.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-[10px] text-white shrink-0">🧭 導航</button>
+          <button data-osm-preset="osm_fengjia" class="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] text-sky-200 shrink-0">空降</button>
+        </div>
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-cyan-950/75 border border-cyan-500/45 text-cyan-100 font-bold">
+          <span class="flex-1 truncate">🏞️ 南投日月潭・環湖公路</span>
+          <button data-osm-drive="osm_sunmoon" class="px-2 py-0.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-[10px] text-white shrink-0">🧭 導航</button>
+          <button data-osm-preset="osm_sunmoon" class="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] text-cyan-200 shrink-0">空降</button>
+        </div>
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-950/75 border border-emerald-500/45 text-emerald-100 font-bold">
+          <span class="flex-1 truncate">🏔️ 南投清境・台 14 甲高山</span>
+          <button data-osm-drive="osm_cingjing" class="px-2 py-0.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-[10px] text-white shrink-0">🧭 導航</button>
+          <button data-osm-preset="osm_cingjing" class="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] text-emerald-200 shrink-0">空降</button>
+        </div>
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-950/75 border border-amber-500/40 text-amber-100 font-bold">
+          <span class="flex-1 truncate">🏮 台南中西區・赤崁樓</span>
+          <button data-osm-drive="osm_tainan" class="px-2 py-0.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-[10px] text-white shrink-0">🧭 導航</button>
+          <button data-osm-preset="osm_tainan" class="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] text-amber-200 shrink-0">空降</button>
+        </div>
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-cyan-950/75 border border-cyan-500/40 text-cyan-100 font-bold">
+          <span class="flex-1 truncate">🌴 高雄愛河・駁二港灣</span>
+          <button data-osm-drive="osm_kaohsiung" class="px-2 py-0.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-[10px] text-white shrink-0">🧭 導航</button>
+          <button data-osm-preset="osm_kaohsiung" class="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] text-cyan-200 shrink-0">空降</button>
+        </div>
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-950/75 border border-amber-500/45 text-amber-100 font-bold">
+          <span class="flex-1 truncate">🏖️ 屏東墾丁大街・南灣海灘</span>
+          <button data-osm-drive="osm_kenting" class="px-2 py-0.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-[10px] text-white shrink-0">🧭 導航</button>
+          <button data-osm-preset="osm_kenting" class="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] text-amber-200 shrink-0">空降</button>
+        </div>
+        <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-950/75 border border-emerald-500/40 text-emerald-100 font-bold">
+          <span class="flex-1 truncate">🌊 花蓮市區・七星潭太平洋</span>
+          <button data-osm-drive="osm_hualien" class="px-2 py-0.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-[10px] text-white shrink-0">🧭 導航</button>
+          <button data-osm-preset="osm_hualien" class="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] text-emerald-200 shrink-0">空降</button>
         </div>
       </div>
     </aside>
 
-    <!-- 中上浮動 Toast 通知區 -->
-    <div id="toastContainer" class="absolute top-4 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2 pointer-events-none w-[90%] max-w-md"></div>
+    <!-- 右上浮動：CPU 多核心與 GPU 獨顯硬體加速設定面板 -->
+    <aside id="hwDrawer" class="hidden absolute top-3 right-3 z-20 w-80 sm:w-96 max-h-[80vh] glass-panel rounded-2xl p-3.5 flex flex-col gap-2.5 overflow-y-auto custom-scroll pointer-events-auto">
+      <div class="flex items-center justify-between border-b border-slate-700 pb-2">
+        <h3 class="text-sm font-black text-emerald-300 flex items-center gap-1.5">
+          <i class="fa-solid fa-microchip"></i> CPU / GPU 硬體加速引擎
+        </h3>
+        <button id="closeHwBtn" class="text-slate-400 hover:text-white text-sm px-1.5">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="space-y-1.5 text-[11px] bg-slate-900/80 border border-slate-700/80 rounded-xl p-2.5">
+        <div><span class="text-slate-400 font-bold">🎮 GPU 獨顯裝置：</span><span id="hwGpuName" class="text-emerald-300 font-mono-tech break-all">偵測中...</span></div>
+        <div><span class="text-slate-400 font-bold">⚙️ CPU 多核並行：</span><span id="hwCpuInfo" class="text-sky-300 font-mono-tech">偵測中...</span></div>
+        <div><span class="text-slate-400 font-bold">📊 即時渲染負載：</span><span id="hwRenderStats" class="text-amber-300 font-mono-tech">--</span></div>
+      </div>
+      <div id="hwSoftwareWarn" class="hidden text-[11px] text-rose-200 bg-rose-950/85 border border-rose-500/60 rounded-xl px-2.5 py-2 leading-relaxed">
+        ⚠️ 偵測到瀏覽器目前使用「軟體渲染」而非獨顯！請在 Chrome / Edge 設定開啟「使用圖形加速」並在 Windows 圖形設定為瀏覽器指定「高效能 GPU」。
+      </div>
+      <div class="text-[11px] font-bold text-slate-400">選擇 GPU 效能調度檔位（即時套用免重整）：</div>
+      <div class="flex flex-col gap-1.5">
+        <button data-hw-profile="ultra_fps" class="w-full text-left px-3 py-2 rounded-xl bg-emerald-900/85 border border-emerald-400 text-emerald-100 font-bold text-xs flex items-center justify-between">
+          <span>⚡ 極速獨顯直繪（最高 FPS）</span>
+          <span class="text-[10px] font-mono-tech text-emerald-200">1:1 · 1024陰影</span>
+        </button>
+        <button data-hw-profile="high_quality" class="w-full text-left px-3 py-2 rounded-xl bg-slate-900/75 hover:bg-slate-800 border border-slate-700 text-slate-300 font-bold text-xs flex items-center justify-between">
+          <span>🎨 高畫質 GPU 寫實（超取樣＋柔影）</span>
+          <span class="text-[10px] font-mono-tech text-sky-300">1.5x · 2048陰影</span>
+        </button>
+        <button data-hw-profile="cinema_hdr" class="w-full text-left px-3 py-2 rounded-xl bg-slate-900/75 hover:bg-slate-800 border border-slate-700 text-slate-300 font-bold text-xs flex items-center justify-between">
+          <span>✨ 電影級 HDR 泛光（滿載獨顯）</span>
+          <span class="text-[10px] font-mono-tech text-amber-300">HDR Bloom · 340m</span>
+        </button>
+      </div>
+      <div class="text-[10px] text-slate-400 leading-relaxed border-t border-slate-700/70 pt-2">
+        💡 引擎已自動要求 <code class="text-emerald-300">high-performance</code> 高效能 GPU 並啟用多核心 CPU <code class="text-sky-300">Web Worker</code> 背景解碼全台灣路網與 DEM 高程；若電腦為雙顯卡筆電，在 Windows「設定 → 系統 → 顯示器 → 圖形」將 Chrome 設為「高效能」即可完整釋放獨顯算力。
+      </div>
+    </aside>
 
-    <!-- 左下：GTA 雷達小地圖 + 操作提示 -->
+    <!-- 中上浮動 Toast 通知區（嚴格置中不遮擋左上角 FPS、串流列與身分卡，最多同時顯示 3 則） -->
+    <div id="toastContainer" class="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 pointer-events-none w-[72%] max-w-sm"></div>
+
+    <!-- 左下：GTA 雷達小地圖（點擊或按 [M] 展開全螢幕互動式全台灣大地圖！）+ 操作提示 -->
     <div class="absolute bottom-3 left-3 z-10 flex flex-col gap-2 pointer-events-none">
-      <div id="minimapWrap" class="glass-panel rounded-2xl p-1.5 border border-slate-600/80 shadow-2xl w-[144px] sm:w-[164px]">
+      <div id="minimapWrap" class="group glass-panel rounded-2xl p-1.5 border border-slate-600/80 hover:border-cyan-400/90 shadow-2xl w-[144px] sm:w-[164px] pointer-events-auto cursor-pointer transition relative" title="點擊或按 [M] 展開 GTA 全台灣互動大地圖">
         <canvas id="minimapCanvas" width="152" height="152" class="w-full h-auto rounded-xl block bg-[#0d1520]"></canvas>
+        <div class="absolute top-2.5 right-2.5 px-1.5 py-0.5 rounded bg-slate-950/85 border border-cyan-400/50 text-[9px] font-bold text-cyan-200 opacity-85 group-hover:opacity-100 pointer-events-none">
+          <i class="fa-solid fa-up-right-and-down-left-from-center mr-0.5"></i>展開 [M]
+        </div>
         <div class="flex items-center justify-between px-1 pt-1 text-[9px] font-mono-tech text-slate-400">
           <span><span class="text-amber-400">●</span>任務 <span class="text-cyan-400">■</span>車輛</span>
           <span id="speedoText" class="text-emerald-300 font-bold">步行中</span>
@@ -312,7 +410,30 @@
         <span><strong class="text-teal-300">滑鼠</strong> 轉動視角 · <strong class="text-purple-300">滾輪</strong> 縮放</span>
         <span class="text-slate-600">|</span>
         <span><kbd class="px-1.5 py-0.5 rounded bg-amber-700 text-white font-mono-tech">G</kbd> 上下車</span>
+        <span class="text-slate-600">|</span>
+        <span><kbd class="px-1.5 py-0.5 rounded bg-cyan-700 text-white font-mono-tech">M</kbd> 展開全台灣地圖</span>
+        <span class="text-slate-600">|</span>
+        <span><kbd class="px-1.5 py-0.5 rounded bg-rose-700 text-white font-mono-tech">左鍵/J</kbd> 開火 · <kbd class="px-1.5 py-0.5 rounded bg-slate-700 text-white font-mono-tech">1-3</kbd> 切槍</span>
         <span id="mouseLockBadge" class="hidden px-1.5 py-0.5 rounded bg-emerald-900/90 border border-emerald-400/50 text-emerald-200 font-bold">🖱️ 視角已鎖定 (ESC 解鎖)</span>
+      </div>
+    </div>
+
+    <!-- 右下：GTA 武器裝備與彈藥卡 -->
+    <div id="weaponHud" class="absolute bottom-3 right-3 z-10 glass-panel rounded-2xl px-3 py-2 border border-amber-500/35 pointer-events-auto min-w-[172px]">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span id="weaponIcon" class="text-lg">✋</span>
+          <div class="min-w-0">
+            <div class="text-[9px] uppercase tracking-wider font-bold text-slate-400">目前武裝</div>
+            <div id="weaponName" class="text-xs font-black text-amber-200 truncate">徒手（街頭可撿槍）</div>
+          </div>
+        </div>
+        <div id="weaponAmmo" class="font-mono-tech text-xs font-black text-emerald-300 shrink-0">--</div>
+      </div>
+      <div class="flex items-center gap-1 mt-1.5 text-[10px] font-mono-tech">
+        <button id="wSlot_pistol" class="px-1.5 py-0.5 rounded bg-slate-900/70 text-slate-500" title="按 [1] 裝備警用手槍">[1]手槍</button>
+        <button id="wSlot_smg" class="px-1.5 py-0.5 rounded bg-slate-900/70 text-slate-500" title="按 [2] 裝備 MP5 衝鋒槍">[2]衝鋒</button>
+        <button id="wSlot_shotgun" class="px-1.5 py-0.5 rounded bg-slate-900/70 text-slate-500" title="按 [3] 裝備鎮暴霰彈槍">[3]霰彈</button>
       </div>
     </div>
   </main>
@@ -320,6 +441,15 @@
   <!-- ==================== 底部操作列（位於畫布外，居中好點按） ==================== -->
   <footer class="w-full z-20 glass-panel border-t border-slate-700/70 px-2 py-2 sm:px-5 sm:py-2.5 shrink-0">
     <div class="max-w-5xl mx-auto flex items-center justify-center gap-1.5 sm:gap-2.5 flex-wrap">
+      <!-- 開火反擊 (GTA 槍戰核心) -->
+      <button id="btnFire" class="game-btn btn-red px-2.5 py-2 sm:px-3.5 sm:py-2 min-w-[64px] sm:min-w-[96px]" disabled>
+        <div class="flex items-center gap-1.5 text-xs sm:text-sm">
+          <i class="fa-solid fa-crosshairs"></i>
+          <span>開火射擊</span>
+        </div>
+        <span class="text-[10px] opacity-80 font-mono-tech hidden sm:inline">[左鍵/J] 反擊</span>
+      </button>
+
       <!-- 上下車駕駛 (GTA 核心) -->
       <button id="btnVehicle" class="game-btn btn-amber px-3 py-2 sm:px-3.5 sm:py-2 min-w-[68px] sm:min-w-[102px]" disabled>
         <div class="flex items-center gap-1.5 text-xs sm:text-sm">
@@ -384,6 +514,55 @@
       </button>
     </div>
   </footer>
+
+  <!-- ==================== GTA 風格全螢幕可展開互動式全台灣大地圖 Modal ([M] 或點擊左下雷達) ==================== -->
+  <div id="fullMapModal" class="hidden fixed inset-0 z-40 bg-slate-950/92 backdrop-blur-md flex flex-col p-3 sm:p-5">
+    <div class="glass-panel rounded-2xl border border-cyan-500/45 flex-1 flex flex-col overflow-hidden shadow-2xl">
+      <!-- 頂部工具列 -->
+      <div class="bg-slate-900/95 px-4 py-2.5 border-b border-slate-700/80 flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-2.5">
+          <span class="w-8 h-8 rounded-xl bg-cyan-950 border border-cyan-400/60 flex items-center justify-center text-cyan-300"><i class="fa-solid fa-map-location-dot"></i></span>
+          <div>
+            <h2 class="text-sm sm:text-base font-black text-white tracking-wide">GTA 全台灣互動大地圖</h2>
+            <p class="text-[11px] text-slate-400">左鍵拖曳平移 · 滾輪縮放（單一街廓 ↔ 全島 400km）· <strong class="text-cyan-300">點擊地圖任意位置直接設 GPS 開車導航</strong></p>
+          </div>
+        </div>
+        <button id="closeFullMapBtn" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-rose-900/80 border border-slate-600 text-slate-200 text-xs font-bold flex items-center gap-1.5">
+          <i class="fa-solid fa-xmark"></i> 關閉地圖 [M / ESC]
+        </button>
+      </div>
+
+      <!-- 中央互動地圖畫布 -->
+      <div class="relative flex-1 w-full overflow-hidden bg-[#09111c]">
+        <canvas id="fullMapCanvas" class="w-full h-full block cursor-crosshair"></canvas>
+        <!-- 右上縮放按鈕 -->
+        <div class="absolute top-3 right-3 flex flex-col gap-1.5">
+          <button id="fullMapZoomInBtn" class="w-9 h-9 rounded-xl glass-panel border border-slate-600 hover:border-cyan-400 text-white font-black text-base flex items-center justify-center" title="放大地圖">＋</button>
+          <button id="fullMapZoomOutBtn" class="w-9 h-9 rounded-xl glass-panel border border-slate-600 hover:border-cyan-400 text-white font-black text-base flex items-center justify-center" title="縮小地圖">－</button>
+        </div>
+        <!-- 左上圖例 -->
+        <div class="absolute top-3 left-3 glass-panel rounded-xl px-3 py-2 text-[11px] text-slate-200 flex flex-wrap gap-3 border border-slate-700/80 pointer-events-none">
+          <span><span class="text-emerald-400 font-black">▲</span> 玩家</span>
+          <span><span class="text-cyan-400 font-black">━</span> GPS 公路路線</span>
+          <span><span class="text-sky-400 font-black">●</span> 台灣地標</span>
+          <span><span class="text-amber-400 font-black">●</span> 任務/市民</span>
+          <span><span class="text-cyan-300 font-black">■</span> 車輛</span>
+          <span><span class="text-orange-400 font-black">◆</span> 武器</span>
+        </div>
+      </div>
+
+      <!-- 底部座標與快捷導航控制列 -->
+      <div class="bg-slate-900/95 px-4 py-2.5 border-t border-slate-700/80 flex items-center justify-between gap-2 flex-wrap">
+        <div id="fullMapCoords" class="text-xs font-mono-tech text-cyan-200">移動滑鼠查看全台灣 GPS 座標與實際距離；點擊地圖任一點規劃真實公路導航</div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <button id="fullMapCenterPlayerBtn" class="px-3 py-1.5 rounded-xl bg-emerald-900/80 hover:bg-emerald-800 border border-emerald-500/50 text-emerald-100 text-xs font-bold">🎯 回到玩家</button>
+          <button id="fullMapOverviewBtn" class="px-3 py-1.5 rounded-xl bg-sky-900/80 hover:bg-sky-800 border border-sky-500/50 text-sky-100 text-xs font-bold"><i class="fa-solid fa-earth-asia mr-1"></i>全台灣全景</button>
+          <button id="fullMapTeleportBtn" class="px-3 py-1.5 rounded-xl bg-amber-900/80 hover:bg-amber-800 disabled:opacity-40 border border-amber-500/50 text-amber-100 text-xs font-bold" disabled>🚀 空降到標記點</button>
+          <button id="fullMapClearNavBtn" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-rose-900/80 disabled:opacity-40 border border-slate-600 text-slate-200 text-xs font-bold" disabled>🗑️ 清除導航</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- ==================== 互動 / 對話 / 生活破綻檢定 Modal ==================== -->
   <div id="interactionModal" class="hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
@@ -501,17 +680,22 @@
   </div>
 
   <!-- 模組化核心架構（依相依順序載入，附版本參數避免瀏覽器快取舊版模型與物理） -->
-  <script src="./src/audio.js?v=20261231e"></script>
-  <script src="./src/data.js?v=20261231e"></script>
-  <script src="./src/textures.js?v=20261231e"></script>
-  <script src="./src/gltf-assets.js?v=20261231e"></script>
-  <script src="./src/models.js?v=20261231e"></script>
-  <script src="./src/postfx.js?v=20261231e"></script>
-  <script src="./src/engine-core.js?v=20261231e"></script>
-  <script src="./src/engine-osm.js?v=20261231e"></script>
-  <script src="./src/engine-gameplay.js?v=20261231e"></script>
-  <script src="./src/engine-physics.js?v=20261231e"></script>
-  <script src="./src/engine-ui.js?v=20261231e"></script>
-  <script src="./src/main.js?v=20261231e"></script>
+  <script src="./src/audio.js?v=20261231u"></script>
+  <script src="./src/data.js?v=20261231u"></script>
+  <script src="./src/regional-npcs.js?v=20261231u"></script>
+  <script src="./src/textures.js?v=20261231u"></script>
+  <script src="./src/gltf-assets.js?v=20261231v"></script>
+  <script src="./src/npc-motion.js?v=20261231w"></script>
+  <script src="./src/models.js?v=20261231v"></script>
+  <script src="./src/postfx.js?v=20261231u"></script>
+  <script src="./src/engine-core.js?v=20261231u"></script>
+  <script src="./src/hw-accel.js?v=20261231u"></script>
+  <script src="./src/taiwan-world.js?v=20261231u"></script>
+  <script src="./src/gta-map.js?v=20261231u"></script>
+  <script src="./src/engine-osm.js?v=20261231y"></script>
+  <script src="./src/engine-gameplay.js?v=20261231u"></script>
+  <script src="./src/engine-physics.js?v=20261231v"></script>
+  <script src="./src/engine-ui.js?v=20261231u"></script>
+  <script src="./src/main.js?v=20261231u"></script>
 </body>
 </html>
